@@ -27,6 +27,12 @@ class Camera(Base):
         cascade="all, delete-orphan",
     )
 
+    events = relationship(
+        "Event",
+        back_populates="camera",
+        passive_deletes=True,
+    )
+
     assignments = relationship(
         "CameraAssignment",
         back_populates="camera",
