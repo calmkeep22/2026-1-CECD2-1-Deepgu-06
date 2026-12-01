@@ -51,6 +51,8 @@ storage/
 
 # 작업 메모용 마크다운 (README.md, LICENSE.md 제외)
 *.md
+!.interface-design/
+!.interface-design/system.md
 !README.md
 !**/README.md
 !LICENSE.md

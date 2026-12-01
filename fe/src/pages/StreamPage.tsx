@@ -97,7 +97,7 @@ const StreamPage = () => {
         ) : undefined
       }
     >
-      <div style={{ display: "grid", gridTemplateColumns: "240px 1fr", gap: 20, height: "calc(100vh - 56px - 48px)" }}>
+      <div className="stream-grid">
         {/* Camera list */}
         <div className="card" style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
           <div style={{ padding: "14px 14px 10px" }}>
@@ -106,16 +106,16 @@ const StreamPage = () => {
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
               </svg>
-              <input placeholder="검색..." value={search} onChange={e => setSearch(e.target.value)} />
+              <input aria-label="카메라 검색" placeholder="카메라 검색..." value={search} onChange={e => setSearch(e.target.value)} />
             </div>
           </div>
           <div style={{ flex: 1, overflowY: "auto" }}>
             {filteredCameras.map(cam => (
-              <div
+              <button type="button"
                 key={cam.cameraId}
                 onClick={() => { setSelected(cam); setStreamStatus(null); }}
                 style={{
-                  padding: "10px 14px", cursor: "pointer", borderBottom: "1px solid var(--line-soft)",
+                  width: "100%", border: 0, textAlign: "left", padding: "10px 14px", cursor: "pointer", borderBottom: "1px solid var(--line-soft)",
                   background: selected?.cameraId === cam.cameraId ? "var(--primary-soft)" : undefined,
                   transition: "background .1s",
                 }}
@@ -131,7 +131,7 @@ const StreamPage = () => {
                     </div>
                   </div>
                 </div>
-              </div>
+              </button>
             ))}
             {filteredCameras.length === 0 && (
               <div style={{ padding: "24px 14px", textAlign: "center", color: "var(--ink-4)", fontSize: 13 }}>
@@ -199,7 +199,7 @@ const StreamPage = () => {
               {/* Info */}
               <div className="card" style={{ padding: "14px 16px" }}>
                 <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-3)", marginBottom: 10 }}>카메라 정보</div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px 16px" }}>
+                <div className="info-grid">
                   {[
                     ["카메라 ID", selected.cameraId],
                     ["위치", selected.location ?? "위치 미지정"],

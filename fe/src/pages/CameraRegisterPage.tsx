@@ -52,9 +52,9 @@ const CameraRegisterPage = () => {
 
   return (
     <Layout title="카메라 등록" subtitle="새 카메라를 시스템에 등록합니다">
-      <div style={{ maxWidth: 560, margin: "0 auto" }}>
+      <div className="register-shell">
         {/* Step indicator */}
-        <div style={{ display: "flex", alignItems: "center", marginBottom: 28 }}>
+        <div className="stepper" aria-label={`카메라 등록 ${steps.length}단계 중 ${step + 1}단계`}>
           {steps.map((s, i) => (
             <div key={s} style={{ display: "flex", alignItems: "center", flex: i < steps.length - 1 ? 1 : undefined }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -80,7 +80,7 @@ const CameraRegisterPage = () => {
 
         <div className="card" style={{ padding: 28 }}>
           {error && (
-            <div style={{ padding: "10px 12px", background: "var(--danger-soft)", borderRadius: 8, color: "var(--danger-ink)", fontSize: 13, marginBottom: 16 }}>
+            <div className="form-error" role="alert" style={{ marginBottom: 16 }}>
               {error}
             </div>
           )}
@@ -89,21 +89,21 @@ const CameraRegisterPage = () => {
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>기본 정보</h3>
               <div>
-                <label className="label">카메라 ID <span style={{ color: "var(--danger)" }}>*</span></label>
-                <input className="input" name="cameraId" placeholder="예: CAM-001" value={form.cameraId} onChange={handleChange} />
+                <label className="label" htmlFor="camera-id">카메라 ID <span aria-hidden="true" style={{ color: "var(--danger)" }}>*</span></label>
+                <input id="camera-id" className="input" name="cameraId" placeholder="예: CAM-001" value={form.cameraId} onChange={handleChange} required />
                 <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }}>고유한 카메라 식별자 (영문, 숫자, 하이픈)</div>
               </div>
               <div>
-                <label className="label">카메라명 <span style={{ color: "var(--danger)" }}>*</span></label>
-                <input className="input" name="name" placeholder="예: 정문 카메라" value={form.name} onChange={handleChange} />
+                <label className="label" htmlFor="camera-name">카메라명 <span aria-hidden="true" style={{ color: "var(--danger)" }}>*</span></label>
+                <input id="camera-name" className="input" name="name" placeholder="예: 정문 카메라" value={form.name} onChange={handleChange} required />
               </div>
               <div>
-                <label className="label">설치 위치 <span style={{ color: "var(--danger)" }}>*</span></label>
-                <input className="input" name="location" placeholder="예: 1층 출입구" value={form.location} onChange={handleChange} />
+                <label className="label" htmlFor="camera-location">설치 위치 <span aria-hidden="true" style={{ color: "var(--danger)" }}>*</span></label>
+                <input id="camera-location" className="input" name="location" placeholder="예: 1층 출입구" value={form.location} onChange={handleChange} required />
               </div>
               <div>
-                <label className="label">설명</label>
-                <input className="input" name="description" placeholder="카메라에 대한 설명 (선택)" value={form.description} onChange={handleChange} />
+                <label className="label" htmlFor="camera-description">설명</label>
+                <input id="camera-description" className="input" name="description" placeholder="카메라에 대한 설명 (선택)" value={form.description} onChange={handleChange} />
               </div>
             </div>
           )}
@@ -112,8 +112,8 @@ const CameraRegisterPage = () => {
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>스트림 설정</h3>
               <div>
-                <label className="label">스트림 키 <span style={{ color: "var(--danger)" }}>*</span></label>
-                <input className="input mono" name="streamKey" placeholder="스트림 키 입력" value={form.streamKey} onChange={handleChange} />
+                <label className="label" htmlFor="stream-key">스트림 키 <span aria-hidden="true" style={{ color: "var(--danger)" }}>*</span></label>
+                <input id="stream-key" className="input mono" name="streamKey" placeholder="스트림 키 입력" value={form.streamKey} onChange={handleChange} required />
                 <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }}>RTMP 스트림 키 — OBS 또는 카메라 설정에서 확인하세요</div>
               </div>
               <div style={{ padding: 14, background: "var(--bg-soft)", borderRadius: 8 }}>
@@ -143,7 +143,7 @@ const CameraRegisterPage = () => {
             </div>
           )}
 
-          <div style={{ display: "flex", gap: 10, marginTop: 24, justifyContent: "flex-end" }}>
+          <div className="form-actions">
             {step > 0 && (
               <button className="btn" onClick={() => setStep(s => s - 1)} disabled={loading}>이전</button>
             )}

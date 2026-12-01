@@ -64,7 +64,7 @@ const EventDetailPage = () => {
       subtitle={`이벤트 #${ev.id}`}
       topbarRight={<button className="btn sm" onClick={() => navigate("/events")}>← 목록</button>}
     >
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 320px", gap: 20 }}>
+      <div className="split-grid">
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div className="card" style={{ overflow: "hidden" }}>
             {ev.video_url ? (
@@ -112,7 +112,9 @@ const EventDetailPage = () => {
               ))}
               <div>
                 <div style={{ fontSize: 11, color: "var(--ink-4)", marginBottom: 4 }}>신뢰도</div>
-                <div style={{ height: 6, background: "var(--bg-soft)", borderRadius: 3, overflow: "hidden" }}>
+                <div role="progressbar" aria-label="AI 신뢰도" aria-valuemin={0} aria-valuemax={100}
+                  aria-valuenow={Math.round(ev.confidence * 100)}
+                  style={{ height: 6, background: "var(--bg-soft)", borderRadius: 3, overflow: "hidden" }}>
                   <div style={{ width: `${ev.confidence * 100}%`, height: "100%", background: ev.confidence > 0.8 ? "var(--danger-ink)" : "var(--primary)", borderRadius: 3 }} />
                 </div>
                 <div style={{ fontSize: 12, color: "var(--ink-3)", marginTop: 4 }}>{(ev.confidence * 100).toFixed(1)}%</div>
@@ -130,7 +132,7 @@ const EventDetailPage = () => {
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <button
                   className="btn block"
-                  style={{ background: "var(--ok-soft)", color: "#276749", borderColor: "transparent" }}
+                  style={{ background: "var(--ok-soft)", color: "var(--ok-ink)", borderColor: "transparent" }}
                   disabled={updating}
                   onClick={() => handleStatusUpdate("REVIEWED")}
                 >

@@ -27,34 +27,30 @@ const AdminDashboardPage = () => {
     { label: "전체 카메라", value: cameras.length, sub: `${runningCams}개 스트리밍 중`, color: "var(--primary)", path: "/cameras" },
     { label: "전체 사용자", value: users.length, sub: `${activeUsers}명 활성`, color: "var(--ok)", path: "/users" },
     { label: "승인 대기", value: pendingUsers, sub: "신규 가입 요청", color: pendingUsers > 0 ? "var(--danger-ink)" : "var(--ink-3)", path: "/users" },
-    { label: "이상행동 감지", value: 4, sub: "오늘 기준", color: "var(--danger-ink)", path: "/events" },
   ];
 
   return (
     <Layout title="관리자 대시보드" subtitle="시스템 현황 요약">
       {/* Stat cards */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 14, marginBottom: 24 }}>
+      <div className="stats-grid">
         {stats.map(s => (
-          <div key={s.label} className="card" style={{ padding: "18px 20px", cursor: "pointer", transition: "box-shadow .15s" }}
-            onClick={() => navigate(s.path)}
-            onMouseEnter={e => (e.currentTarget.style.boxShadow = "var(--shadow-lg)")}
-            onMouseLeave={e => (e.currentTarget.style.boxShadow = "")}>
-            <div style={{ fontSize: 26, fontWeight: 700, color: s.color }}>{loading ? "—" : s.value}</div>
-            <div style={{ fontSize: 13, fontWeight: 600, color: "var(--ink)", marginTop: 2 }}>{s.label}</div>
-            <div style={{ fontSize: 12, color: "var(--ink-3)", marginTop: 2 }}>{s.sub}</div>
-          </div>
+          <button key={s.label} type="button" className="card stat-card" onClick={() => navigate(s.path)}>
+            <div className="stat-value" style={{ color: s.color }}>{loading ? "—" : s.value}</div>
+            <div className="stat-label">{s.label}</div>
+            <div className="stat-sub">{s.sub}</div>
+          </button>
         ))}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
+      <div className="dashboard-grid">
         {/* Camera status */}
         <div className="card">
-          <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--line)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ fontSize: 13, fontWeight: 600, color: "var(--ink)" }}>카메라 현황</span>
+          <div className="panel-header">
+            <span className="panel-title">카메라 현황</span>
             <button className="btn sm ghost" onClick={() => navigate("/cameras")}>전체 보기</button>
           </div>
           {loading ? (
-            <div style={{ padding: 32, textAlign: "center", color: "var(--ink-4)", fontSize: 13 }}>불러오는 중...</div>
+            <div className="loading-state" role="status">카메라 현황을 불러오는 중...</div>
           ) : (
             <div>
               {cameras.slice(0, 5).map(cam => (
@@ -70,7 +66,7 @@ const AdminDashboardPage = () => {
                 </div>
               ))}
               {cameras.length === 0 && (
-                <div style={{ padding: "24px 16px", textAlign: "center", color: "var(--ink-4)", fontSize: 13 }}>카메라가 없습니다</div>
+                <div className="empty-state">등록된 카메라가 없습니다</div>
               )}
             </div>
           )}
@@ -78,12 +74,12 @@ const AdminDashboardPage = () => {
 
         {/* Users */}
         <div className="card">
-          <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--line)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ fontSize: 13, fontWeight: 600, color: "var(--ink)" }}>사용자 현황</span>
+          <div className="panel-header">
+            <span className="panel-title">사용자 현황</span>
             <button className="btn sm ghost" onClick={() => navigate("/users")}>전체 보기</button>
           </div>
           {loading ? (
-            <div style={{ padding: 32, textAlign: "center", color: "var(--ink-4)", fontSize: 13 }}>불러오는 중...</div>
+            <div className="loading-state" role="status">사용자 현황을 불러오는 중...</div>
           ) : (
             <div>
               {users.slice(0, 5).map(user => (
@@ -99,7 +95,7 @@ const AdminDashboardPage = () => {
                 </div>
               ))}
               {users.length === 0 && (
-                <div style={{ padding: "24px 16px", textAlign: "center", color: "var(--ink-4)", fontSize: 13 }}>사용자가 없습니다</div>
+                <div className="empty-state">등록된 사용자가 없습니다</div>
               )}
             </div>
           )}

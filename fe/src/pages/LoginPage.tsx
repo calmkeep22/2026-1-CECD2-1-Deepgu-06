@@ -33,8 +33,8 @@ const LoginPage = () => {
   return (
     <div className="auth-page">
       <div className="auth-card">
-        <div className="logo" style={{ marginBottom: 24 }}>
-          <div className="logo-mark" />
+        <div className="logo auth-logo">
+          <div className="logo-mark" aria-hidden="true" />
           <div>
             <div className="logo-wordmark">DeepGu</div>
             <div className="logo-sub">이상행동 감지 시스템</div>
@@ -44,25 +44,25 @@ const LoginPage = () => {
         <h1 className="auth-title">로그인</h1>
         <p className="auth-sub">계정 정보를 입력해 주세요</p>
 
-        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <form onSubmit={handleSubmit} className="form-stack">
           <div>
-            <label className="label">이메일</label>
-            <input className="input" type="email" placeholder="이메일 입력" value={email}
-              onChange={e => setEmail(e.target.value)} required autoFocus />
+            <label className="label" htmlFor="login-email">이메일</label>
+            <input id="login-email" className="input" type="email" placeholder="name@example.com" value={email}
+              onChange={e => setEmail(e.target.value)} autoComplete="email" required autoFocus />
           </div>
           <div>
-            <label className="label">비밀번호</label>
-            <input className="input" type="password" placeholder="••••••••" value={password}
-              onChange={e => setPassword(e.target.value)} required />
+            <label className="label" htmlFor="login-password">비밀번호</label>
+            <input id="login-password" className="input" type="password" placeholder="비밀번호 입력" value={password}
+              onChange={e => setPassword(e.target.value)} autoComplete="current-password" required />
           </div>
 
           {error && (
-            <div style={{ padding: "10px 12px", background: "var(--danger-soft)", borderRadius: 8, color: "var(--danger-ink)", fontSize: 13 }}>
+            <div className="form-error" role="alert">
               {error}
             </div>
           )}
 
-          <button className="btn primary block lg" type="submit" disabled={loading} style={{ marginTop: 4 }}>
+          <button className="btn primary block lg" type="submit" disabled={loading} aria-busy={loading}>
             {loading ? "로그인 중..." : "로그인"}
           </button>
         </form>

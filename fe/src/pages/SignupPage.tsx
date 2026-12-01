@@ -51,8 +51,8 @@ const SignupPage = () => {
   return (
     <div className="auth-page">
       <div className="auth-card">
-        <div className="logo" style={{ marginBottom: 24 }}>
-          <div className="logo-mark" />
+        <div className="logo auth-logo">
+          <div className="logo-mark" aria-hidden="true" />
           <div>
             <div className="logo-wordmark">DeepGu</div>
             <div className="logo-sub">이상행동 감지 시스템</div>
@@ -62,35 +62,35 @@ const SignupPage = () => {
         <h1 className="auth-title">회원가입</h1>
         <p className="auth-sub">계정 정보를 입력해 주세요</p>
 
-        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <form onSubmit={handleSubmit} className="form-stack">
           <div>
-            <label className="label">이름</label>
-            <input className="input" name="name" type="text" placeholder="이름 입력" value={form.name}
-              onChange={handleChange} required autoFocus />
+            <label className="label" htmlFor="signup-name">이름</label>
+            <input id="signup-name" className="input" name="name" type="text" placeholder="이름 입력" value={form.name}
+              onChange={handleChange} autoComplete="name" required autoFocus />
           </div>
           <div>
-            <label className="label">이메일</label>
-            <input className="input" name="email" type="email" placeholder="이메일 입력" value={form.email}
-              onChange={handleChange} required />
+            <label className="label" htmlFor="signup-email">이메일</label>
+            <input id="signup-email" className="input" name="email" type="email" placeholder="name@example.com" value={form.email}
+              onChange={handleChange} autoComplete="email" required />
           </div>
           <div>
-            <label className="label">비밀번호</label>
-            <input className="input" name="password" type="password" placeholder="••••••••" value={form.password}
-              onChange={handleChange} required />
+            <label className="label" htmlFor="signup-password">비밀번호</label>
+            <input id="signup-password" className="input" name="password" type="password" placeholder="비밀번호 입력" value={form.password}
+              onChange={handleChange} autoComplete="new-password" required />
           </div>
           <div>
-            <label className="label">비밀번호 확인</label>
-            <input className="input" name="confirm" type="password" placeholder="••••••••" value={form.confirm}
-              onChange={handleChange} required />
+            <label className="label" htmlFor="signup-confirm">비밀번호 확인</label>
+            <input id="signup-confirm" className="input" name="confirm" type="password" placeholder="비밀번호 다시 입력" value={form.confirm}
+              onChange={handleChange} autoComplete="new-password" required />
           </div>
 
           {error && (
-            <div style={{ padding: "10px 12px", background: "var(--danger-soft)", borderRadius: 8, color: "var(--danger-ink)", fontSize: 13 }}>
+            <div className="form-error" role="alert">
               {error}
             </div>
           )}
 
-          <button className="btn primary block lg" type="submit" disabled={loading} style={{ marginTop: 4 }}>
+          <button className="btn primary block lg" type="submit" disabled={loading} aria-busy={loading}>
             {loading ? "처리 중..." : "가입 신청"}
           </button>
         </form>

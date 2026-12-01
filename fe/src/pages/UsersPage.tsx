@@ -91,22 +91,22 @@ const UsersPage = () => {
       subtitle="사용자 계정 및 카메라 권한 관리"
       topbarRight={pending > 0 ? <span className="chip danger dot">{pending}명 승인 대기</span> : undefined}
     >
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 320px", gap: 20 }}>
+      <div className="split-grid">
         {/* User list */}
         <div className="card">
-          <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--line)", display: "flex", gap: 10 }}>
+          <div className="toolbar">
             <div className="search" style={{ flex: 1 }}>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
               </svg>
-              <input placeholder="이름, 이메일 검색..." value={search} onChange={e => setSearch(e.target.value)} />
+              <input aria-label="사용자 검색" placeholder="이름, 이메일 검색..." value={search} onChange={e => setSearch(e.target.value)} />
             </div>
           </div>
 
           {loading ? (
-            <div style={{ padding: 40, textAlign: "center", color: "var(--ink-4)", fontSize: 13 }}>불러오는 중...</div>
+            <div className="loading-state" role="status">사용자 목록을 불러오는 중...</div>
           ) : (
-            <table className="table">
+            <div className="table-wrap"><table className="table">
               <thead>
                 <tr>
                   <th>이름</th>
@@ -118,7 +118,11 @@ const UsersPage = () => {
               </thead>
               <tbody>
                 {filtered.map(user => (
-                  <tr key={user.id} onClick={() => handleSelectUser(user)} style={{ background: selected?.id === user.id ? "var(--primary-soft)" : undefined }}>
+                  <tr key={user.id} data-clickable="true" tabIndex={0} role="button"
+                    aria-pressed={selected?.id === user.id}
+                    onClick={() => handleSelectUser(user)}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") handleSelectUser(user); }}
+                    style={{ background: selected?.id === user.id ? "var(--primary-soft)" : undefined }}>
                     <td>
                       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                         <div className="avatar" style={{ width: 28, height: 28, fontSize: 10 }}>{user.name[0]}</div>
@@ -133,7 +137,7 @@ const UsersPage = () => {
                         {user.status === "PENDING" && (
                           <button className="btn sm primary" onClick={() => handleApprove(user)} disabled={actionLoading}>승인</button>
                         )}
-                        <button className="btn sm" style={{ color: "var(--danger-ink)", borderColor: "transparent" }}
+                        <button className="btn sm danger"
                           onClick={() => handleDelete(user)} disabled={actionLoading}>삭제</button>
                       </div>
                     </td>
@@ -143,7 +147,7 @@ const UsersPage = () => {
                   <tr><td colSpan={5} style={{ textAlign: "center", color: "var(--ink-4)", padding: "32px 0" }}>사용자가 없습니다</td></tr>
                 )}
               </tbody>
-            </table>
+            </table></div>
           )}
         </div>
 
@@ -169,7 +173,7 @@ const UsersPage = () => {
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-2)", marginBottom: 10 }}>카메라 할당</div>
 
               <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-                <select className="input" style={{ flex: 1, height: 32, fontSize: 12 }}
+                <select aria-label="할당할 카메라" className="input" style={{ flex: 1, height: 32, fontSize: 12 }}
                   onChange={e => { if (e.target.value) handleAssign(e.target.value); e.target.value = ""; }}
                   disabled={!!assigningCam}>
                   <option value="">카메라 할당...</option>
@@ -187,7 +191,7 @@ const UsersPage = () => {
                   assignedCameras.map(c => (
                     <div key={c.cameraId} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
                       <span>{c.name} <span style={{ color: "var(--ink-4)" }}>({c.cameraId})</span></span>
-                      <button className="btn sm" style={{ color: "var(--danger-ink)", borderColor: "transparent", padding: "2px 6px" }}
+                      <button className="btn sm danger"
                         onClick={() => handleUnassign(c.cameraId)}>해제</button>
                     </div>
                   ))

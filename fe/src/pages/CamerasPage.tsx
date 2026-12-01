@@ -65,35 +65,35 @@ const CamerasPage = () => {
       }
     >
       {/* Stats */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 14, marginBottom: 20 }}>
+      <div className="stats-grid">
         {[
           { label: "전체 카메라", value: cameras.length, color: "var(--primary)" },
           { label: "스트리밍 중", value: running, color: "var(--ok)" },
           { label: "정지", value: cameras.length - running, color: "var(--ink-3)" },
         ].map(s => (
-          <div key={s.label} className="card" style={{ padding: "16px 18px" }}>
-            <div style={{ fontSize: 22, fontWeight: 700, color: s.color }}>{s.value}</div>
-            <div style={{ fontSize: 12, color: "var(--ink-3)", marginTop: 2 }}>{s.label}</div>
+          <div key={s.label} className="card stat-card">
+            <div className="stat-value" style={{ color: s.color }}>{s.value}</div>
+            <div className="stat-label">{s.label}</div>
           </div>
         ))}
       </div>
 
       {/* Table */}
       <div className="card">
-        <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--line)", display: "flex", alignItems: "center", gap: 12 }}>
-          <div className="search" style={{ width: 260 }}>
+        <div className="toolbar">
+          <div className="search">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
             </svg>
-            <input placeholder="이름, 위치, ID 검색..." value={search} onChange={e => setSearch(e.target.value)} />
+            <input aria-label="카메라 검색" placeholder="이름, 위치, ID 검색..." value={search} onChange={e => setSearch(e.target.value)} />
           </div>
-          <span style={{ fontSize: 12, color: "var(--ink-3)" }}>{filtered.length}개</span>
+          <span className="result-count" aria-live="polite">{filtered.length}개</span>
         </div>
 
         {loading ? (
-          <div style={{ padding: 40, textAlign: "center", color: "var(--ink-4)", fontSize: 13 }}>불러오는 중...</div>
+          <div className="loading-state" role="status">카메라 목록을 불러오는 중...</div>
         ) : (
-          <table className="table">
+          <div className="table-wrap"><table className="table">
             <thead>
               <tr>
                 <th>카메라명</th>
@@ -105,7 +105,10 @@ const CamerasPage = () => {
             </thead>
             <tbody>
               {filtered.map(cam => (
-                <tr key={cam.cameraId} onClick={() => navigate(`/stream`)} style={{ cursor: "pointer" }}>
+                <tr key={cam.cameraId} data-clickable="true" tabIndex={0} role="link"
+                  aria-label={`${cam.name} 스트림 보기`}
+                  onClick={() => navigate("/stream")}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") navigate("/stream"); }}>
                   <td>
                     <div style={{ fontWeight: 600, color: "var(--ink)" }}>{cam.name}</div>
                   </td>
@@ -119,8 +122,7 @@ const CamerasPage = () => {
                   {user?.role === "ADMIN" && (
                     <td onClick={e => e.stopPropagation()}>
                       <button
-                        className="btn sm"
-                        style={{ color: "var(--danger-ink)", borderColor: "transparent" }}
+                        className="btn sm danger"
                         onClick={() => handleDelete(cam)}
                         disabled={deleting === cam.cameraId}
                       >
@@ -134,7 +136,7 @@ const CamerasPage = () => {
                 <tr><td colSpan={5} style={{ textAlign: "center", color: "var(--ink-4)", padding: "32px 0" }}>카메라가 없습니다</td></tr>
               )}
             </tbody>
-          </table>
+          </table></div>
         )}
       </div>
     </Layout>

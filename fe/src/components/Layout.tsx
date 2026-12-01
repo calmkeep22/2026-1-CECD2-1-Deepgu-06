@@ -52,10 +52,10 @@ const Layout = ({ children, title, subtitle, topbarRight }: Props) => {
 
   return (
     <div className="app">
-      <aside className="sidebar">
+      <aside className="sidebar" aria-label="주요 탐색">
         <div className="brand">
           <div className="logo">
-            <div className="logo-mark" />
+            <div className="logo-mark" aria-hidden="true" />
             <div>
               <div className="logo-wordmark">DeepGu</div>
               <div className="logo-sub">v1.0 · 이상행동 감지</div>
@@ -63,7 +63,7 @@ const Layout = ({ children, title, subtitle, topbarRight }: Props) => {
           </div>
         </div>
 
-        <nav className="nav-section">
+        <nav className="nav-section" aria-label="서비스 메뉴">
           <div className="section-label">모니터링</div>
           <NavLink to="/stream" className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}>
             <span className="ico"><VideoIcon /></span>실시간 스트리밍
@@ -97,9 +97,10 @@ const Layout = ({ children, title, subtitle, topbarRight }: Props) => {
             <div style={{ fontSize: 11, color: "var(--ink-3)" }}>{user?.role}</div>
           </div>
           <button
+            className="icon-button logout-button"
             onClick={handleLogout}
-            style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-3)", padding: 4, display: "flex", alignItems: "center" }}
             title="로그아웃"
+            aria-label="로그아웃"
           >
             <LogoutIcon />
           </button>
@@ -112,7 +113,7 @@ const Layout = ({ children, title, subtitle, topbarRight }: Props) => {
             {subtitle && <div className="topbar-sub">{subtitle}</div>}
             <div className="topbar-title">{title}</div>
           </div>
-          {topbarRight && <div style={{ display: "flex", alignItems: "center", gap: 8 }}>{topbarRight}</div>}
+          {topbarRight && <div className="topbar-actions">{topbarRight}</div>}
         </header>
         <main className="main">
           {children}
