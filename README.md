@@ -210,6 +210,60 @@ alembic check
 
 컬럼명 변경이 `DROP COLUMN` + `ADD COLUMN`으로 생성되거나, 기존 데이터가 있는 테이블에 `NOT NULL` 컬럼이 바로 추가될 수 있으므로 autogenerate 결과를 그대로 적용하면 안 됩니다. 데이터 삭제가 포함된 downgrade는 백업 없이 운영 DB에서 실행하지 마세요.
 
+#### 로컬 테스트 환경
+
+AWS 없이 MySQL, MediaMTX, 미디어 서버와 백엔드를 격리된 로컬 환경에서 실행할 수 있습니다. 로컬 MP4를 실제 RTMP로 송출하는 통합 테스트는 다음 명령 하나로 실행합니다.
+
+```powershell
+.\scripts\run-stream-integration.ps1 -VideoPath "C:\videos\sample.mp4"
+```
+
+스크립트는 테스트 스택 기동, readiness 대기, FFmpeg publisher 실행, 백엔드-미디어 callback과 DB 상태 검증, HLS playlist 확인 및 환경 정리까지 수행합니다. 시작 API, Media·Backend의 `RUNNING` 전환, HLS 준비, 중지 API 지연시간도 함께 출력합니다. 실패한 컨테이너를 직접 확인하려면 `-KeepStack` 옵션을 사용합니다.
+
+```powershell
+.\scripts\run-stream-integration.ps1 `
+  -VideoPath "C:\videos\sample.mp4" `
+  -KeepStack
+```
+
+스택만 수동으로 실행하려면 다음 명령을 사용합니다.
+
+```bash
+docker compose -f compose.test.yml up --build -d
+docker compose -f compose.test.yml ps
+```
+
+로컬 포트는 운영·개발 환경과 충돌하지 않도록 별도로 사용합니다.
+
+- 백엔드: `http://localhost:18000`
+- 미디어 서버: `http://localhost:19000`
+- MySQL: `localhost:3307`
+- MediaMTX RTMP: `localhost:11935`
+- MediaMTX HLS: `http://localhost:18888`
+- MediaMTX API: `http://localhost:19997`
+
+컴포넌트별 테스트 의존성과 pytest 설정은 `BE/requirements-test.txt`, `MEDIA/requirements-test.txt`에 분리되어 있습니다. 테스트 파일은 각 컴포넌트의 `tests` 디렉토리에서 로컬과 CI가 자동 수집합니다.
+
+```bash
+cd BE
+python -m venv venv
+./venv/Scripts/python -m pip install -r requirements-test.txt
+./venv/Scripts/python -m pytest
+
+cd ../MEDIA
+python -m venv venv
+./venv/Scripts/python -m pip install -r requirements-test.txt
+./venv/Scripts/python -m pytest
+```
+
+macOS와 Linux에서는 `venv/Scripts/python` 대신 `venv/bin/python`을 사용합니다.
+
+테스트 스택 종료 시 임시 MySQL 데이터도 함께 제거합니다.
+
+```bash
+docker compose -f compose.test.yml down -v
+```
+
 ### AI 파이프라인
 
 ```bash
