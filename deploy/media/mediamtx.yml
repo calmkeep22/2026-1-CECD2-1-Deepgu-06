@@ -3,6 +3,9 @@ logLevel: info
 api: yes
 apiAddress: :9997
 
+metrics: yes
+metricsAddress: :9998
+
 rtmp: yes
 rtmpAddress: :1935
 

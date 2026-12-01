@@ -6,6 +6,7 @@ interface Props {
   hlsUrl: string;
   mediaServerUrl: string;
   webrtcBaseUrl?: string;
+  diagnostics?: boolean;
 }
 
 type PlaybackMode = "connecting" | "webrtc" | "hls" | "error";
@@ -19,7 +20,7 @@ interface PlaybackProps extends Omit<Props, "webrtcBaseUrl"> {
   whepUrl: string | null;
 }
 
-const Playback = ({ hlsUrl, mediaServerUrl, whepUrl }: PlaybackProps) => {
+const Playback = ({ hlsUrl, mediaServerUrl, whepUrl, diagnostics }: PlaybackProps) => {
   const [mode, setMode] = useState<PlaybackMode>(whepUrl ? "connecting" : "hls");
 
   const handleWebRTCConnected = useCallback(() => setMode("webrtc"), []);
@@ -40,6 +41,7 @@ const Playback = ({ hlsUrl, mediaServerUrl, whepUrl }: PlaybackProps) => {
           whepUrl={whepUrl}
           onConnected={handleWebRTCConnected}
           onError={handleWebRTCError}
+          diagnostics={diagnostics}
         />
       ) : (
         <VideoPlayer
@@ -52,7 +54,8 @@ const Playback = ({ hlsUrl, mediaServerUrl, whepUrl }: PlaybackProps) => {
         style={{
           position: "absolute",
           right: 8,
-          bottom: 8,
+          top: diagnostics ? 8 : undefined,
+          bottom: diagnostics ? undefined : 8,
           padding: "2px 6px",
           borderRadius: 3,
           background: "rgba(0,0,0,.55)",
@@ -67,7 +70,7 @@ const Playback = ({ hlsUrl, mediaServerUrl, whepUrl }: PlaybackProps) => {
   );
 };
 
-const LiveVideoPlayer = ({ hlsUrl, mediaServerUrl, webrtcBaseUrl = "" }: Props) => {
+const LiveVideoPlayer = ({ hlsUrl, mediaServerUrl, webrtcBaseUrl = "", diagnostics = false }: Props) => {
   const whepUrl = useMemo(() => {
     const streamName = getStreamName(hlsUrl);
     if (!webrtcBaseUrl || !streamName) return null;
@@ -80,6 +83,7 @@ const LiveVideoPlayer = ({ hlsUrl, mediaServerUrl, webrtcBaseUrl = "" }: Props) 
       hlsUrl={hlsUrl}
       mediaServerUrl={mediaServerUrl}
       whepUrl={whepUrl}
+      diagnostics={diagnostics}
     />
   );
 };

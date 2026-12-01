@@ -10,7 +10,7 @@ const MEDIA_SERVER_URL = import.meta.env.VITE_MEDIA_SERVER_URL || "";
 const WEBRTC_BASE_URL = import.meta.env.VITE_WEBRTC_BASE_URL || "";
 
 const StreamPage = () => {
-
+  const diagnosticsEnabled = new URLSearchParams(window.location.search).get("diagnostics") === "1";
   const [cameras, setCameras] = useState<Camera[]>([]);
   const [selected, setSelected] = useState<Camera | null>(null);
   const [streamStatus, setStreamStatus] = useState<StreamStatus | null>(null);
@@ -153,6 +153,7 @@ const StreamPage = () => {
                       hlsUrl={hlsUrl}
                       mediaServerUrl={MEDIA_SERVER_URL}
                       webrtcBaseUrl={WEBRTC_BASE_URL}
+                      diagnostics={diagnosticsEnabled}
                     />
                   )
                   : (

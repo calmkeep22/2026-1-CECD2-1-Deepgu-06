@@ -28,6 +28,8 @@ services:
     ports:
       - "1935:1935"
       - "8189:8189/udp"
+      # Host-local only; never open this port in the EC2 security group.
+      - "127.0.0.1:9998:9998"
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
 
