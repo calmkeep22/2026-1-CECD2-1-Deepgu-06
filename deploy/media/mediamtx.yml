@@ -1,5 +1,26 @@
 logLevel: info
 
+# Docker containers are not localhost from MediaMTX's point of view. Keep
+# publishing and playback public, while limiting control/metrics access to
+# loopback and Docker's private address range.
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: publish
+        path:
+      - action: read
+        path:
+      - action: playback
+        path:
+  - user: any
+    pass:
+    ips: ['127.0.0.1', '::1', '172.16.0.0/12']
+    permissions:
+      - action: api
+      - action: metrics
+
 api: yes
 apiAddress: :9997
 
@@ -20,3 +41,11 @@ webrtcLocalUDPAddress: :8189
 
 paths:
   all_others:
+    runOnOnline: >-
+      curl --fail --silent --show-error --retry 3 --retry-connrefused
+      -X POST -H "X-Internal-Secret: $CALLBACK_SECRET"
+      "http://media-api:9000/internal/mediamtx/events/online?path=$MTX_PATH"
+    runOnOffline: >-
+      curl --fail --silent --show-error --retry 3 --retry-connrefused
+      -X POST -H "X-Internal-Secret: $CALLBACK_SECRET"
+      "http://media-api:9000/internal/mediamtx/events/offline?path=$MTX_PATH"

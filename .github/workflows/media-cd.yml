@@ -65,6 +65,18 @@ jobs:
           platforms: linux/amd64
           tags: deepgu-media:ci-${{ github.sha }}
 
+      - name: Build and validate MediaMTX image
+        shell: bash
+        run: |
+          docker build \
+            -f deploy/media/mediamtx.Dockerfile \
+            -t deepgu-mediamtx:ci-${{ github.sha }} \
+            deploy/media
+          docker run --rm \
+            -v "$PWD/deploy/media/mediamtx.yml:/mediamtx.yml:ro" \
+            deepgu-mediamtx:ci-${{ github.sha }} \
+            --validate-conf=/mediamtx.yml
+
       - name: Smoke test image
         shell: bash
         run: |
@@ -123,11 +135,23 @@ jobs:
             ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
             ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest
 
+      - name: Build and push MediaMTX image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./deploy/media
+          file: ./deploy/media/mediamtx.Dockerfile
+          push: true
+          platforms: linux/amd64
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:mediamtx-${{ github.sha }}
+            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:mediamtx-latest
+
       - name: Deploy through Systems Manager
         env:
           INSTANCE_ID: ${{ vars.MEDIA_INSTANCE_ID }}
           IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}
           IMAGE_TAG: ${{ github.sha }}
+          MEDIAMTX_IMAGE_TAG: mediamtx-${{ github.sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -142,7 +166,7 @@ jobs:
             git -C "\$REPO_DIR" checkout main
             git -C "\$REPO_DIR" pull --ff-only origin main
           fi
-          AWS_REGION='$AWS_REGION' IMAGE_URI='$IMAGE_URI' IMAGE_TAG='$IMAGE_TAG' bash "\$REPO_DIR/deploy/scripts/deploy-media.sh"
+          AWS_REGION='$AWS_REGION' IMAGE_URI='$IMAGE_URI' IMAGE_TAG='$IMAGE_TAG' MEDIAMTX_IMAGE_TAG='$MEDIAMTX_IMAGE_TAG' bash "\$REPO_DIR/deploy/scripts/deploy-media.sh"
           EOF
           )
 

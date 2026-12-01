@@ -1,3 +1,4 @@
+import logging
 import time
 from threading import Lock
 
@@ -9,7 +10,12 @@ from app.core.config import settings
 _registry: dict[str, dict] = {}  # camera_id -> {stream_key, callback_url, hls_url, last_status}
 _lock = Lock()
 
-MONITOR_INTERVAL = 3
+MONITOR_INTERVAL = 30
+logger = logging.getLogger(__name__)
+
+
+class MediaMTXProbeError(RuntimeError):
+    """Raised when MediaMTX state cannot be determined."""
 
 
 def _mediamtx_path(stream_key: str) -> str:
@@ -23,11 +29,21 @@ def _check_active(stream_key: str) -> bool:
             f"{settings.mediamtx_api_url}/v3/paths/get/{path}",
             timeout=2.0,
         )
-        if resp.status_code == 200:
-            return resp.json().get("ready", False)
-    except Exception:
-        pass
-    return False
+        resp.raise_for_status()
+        payload = resp.json()
+        if "online" in payload:
+            return bool(payload["online"])
+        if "available" in payload:
+            return bool(payload["available"])
+        return bool(payload.get("ready", False))
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            return False
+        raise MediaMTXProbeError(
+            f"MediaMTX path check returned HTTP {exc.response.status_code}"
+        ) from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise MediaMTXProbeError("MediaMTX path check failed") from exc
 
 
 def send_callback(callback_url: str, camera_id: str, status: str, hls_url: str) -> None:
@@ -58,8 +74,16 @@ def start_hls_stream(camera_id: str, input_url: str, callback_url: str = "") -> 
             "hls_url": hls_url,
         }
 
-    is_active = _check_active(stream_key)
+    try:
+        is_active = _check_active(stream_key)
+    except MediaMTXProbeError:
+        with _lock:
+            _registry.pop(camera_id, None)
+        raise
     status = "RUNNING" if is_active else "STARTING"
+    with _lock:
+        if camera_id in _registry:
+            _registry[camera_id]["last_status"] = status
 
     return {
         "camera_id": camera_id,
@@ -68,6 +92,41 @@ def start_hls_stream(camera_id: str, input_url: str, callback_url: str = "") -> 
         "running": is_active,
         "hls_url": hls_url,
         "instance_id": settings.instance_id,
+    }
+
+
+def handle_mediamtx_event(path: str, event: str) -> dict:
+    prefix = f"{settings.mediamtx_rtmp_app}/"
+    if not path.startswith(prefix) or len(path) <= len(prefix):
+        raise ValueError("unexpected MediaMTX path")
+    if event not in {"online", "offline"}:
+        raise ValueError("unexpected MediaMTX event")
+
+    stream_key = path[len(prefix):]
+    new_status = "RUNNING" if event == "online" else "STARTING"
+    callbacks: list[tuple[str, str, str]] = []
+
+    with _lock:
+        for camera_id, entry in _registry.items():
+            if entry["stream_key"] != stream_key:
+                continue
+            if entry.get("last_status") == new_status:
+                continue
+            entry["last_status"] = new_status
+            callbacks.append((camera_id, entry["callback_url"], entry["hls_url"]))
+
+    for camera_id, callback_url, hls_url in callbacks:
+        print(
+            f"[METRIC] stream_hook_event camera={camera_id} "
+            f"status={new_status} ts={time.time():.3f}"
+        )
+        send_callback(callback_url, camera_id, new_status, hls_url)
+
+    return {
+        "path": path,
+        "event": event,
+        "status": new_status,
+        "matched_streams": len(callbacks),
     }
 
 
@@ -144,7 +203,14 @@ def monitor_processes() -> None:
             items = list(_registry.items())
 
         for camera_id, entry in items:
-            is_active = _check_active(entry["stream_key"])
+            try:
+                is_active = _check_active(entry["stream_key"])
+            except MediaMTXProbeError:
+                logger.exception(
+                    "MediaMTX state unavailable for camera=%s; preserving last status",
+                    camera_id,
+                )
+                continue
             new_status = "RUNNING" if is_active else "STARTING"
             last_status = entry.get("last_status")
 

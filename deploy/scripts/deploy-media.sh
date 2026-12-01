@@ -4,6 +4,7 @@ set -euo pipefail
 : "${AWS_REGION:?AWS_REGION must be set}"
 : "${IMAGE_URI:?IMAGE_URI must be set}"
 : "${IMAGE_TAG:?IMAGE_TAG must be set}"
+: "${MEDIAMTX_IMAGE_TAG:?MEDIAMTX_IMAGE_TAG must be set}"
 
 DEPLOY_DIR="/opt/deepgu/deploy/media"
 ENV_FILE="$DEPLOY_DIR/.env.production"
@@ -18,8 +19,11 @@ REGISTRY="${IMAGE_URI%%/*}"
 aws ecr get-login-password --region "$AWS_REGION" \
   | docker login --username AWS --password-stdin "$REGISTRY"
 docker pull "$IMAGE_URI:$IMAGE_TAG"
+docker pull "$IMAGE_URI:$MEDIAMTX_IMAGE_TAG"
 
-printf 'MEDIA_IMAGE=%s\n' "$IMAGE_URI:$IMAGE_TAG" > "$IMAGE_ENV_FILE"
+printf 'MEDIA_IMAGE=%s\nMEDIAMTX_IMAGE=%s\n' \
+  "$IMAGE_URI:$IMAGE_TAG" \
+  "$IMAGE_URI:$MEDIAMTX_IMAGE_TAG" > "$IMAGE_ENV_FILE"
 chmod 600 "$IMAGE_ENV_FILE"
 
 cd "$DEPLOY_DIR"

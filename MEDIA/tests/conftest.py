@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 os.environ.setdefault("CALLBACK_SECRET", "test-callback-secret")
 
 from app.api.health import router as health_router
+from app.api.internal import router as internal_router
 from app.api.stream import router as stream_router
 from app.services import hls_service
 
@@ -25,6 +26,7 @@ def clear_stream_registry():
 def client():
     test_app = FastAPI()
     test_app.include_router(health_router)
+    test_app.include_router(internal_router)
     test_app.include_router(stream_router)
 
     with TestClient(test_app) as test_client:

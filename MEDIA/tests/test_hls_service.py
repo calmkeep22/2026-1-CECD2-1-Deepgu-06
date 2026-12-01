@@ -1,4 +1,56 @@
+import pytest
+
 from app.services import hls_service
+
+
+class FakeResponse:
+    def __init__(self, payload=None, status_code=200):
+        self.payload = payload or {}
+        self.status_code = status_code
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            request = hls_service.httpx.Request("GET", "http://mediamtx:9997")
+            response = hls_service.httpx.Response(self.status_code, request=request)
+            raise hls_service.httpx.HTTPStatusError(
+                "request failed",
+                request=request,
+                response=response,
+            )
+
+    def json(self):
+        return self.payload
+
+
+def test_check_active_uses_online_status(monkeypatch):
+    monkeypatch.setattr(
+        hls_service.httpx,
+        "get",
+        lambda *args, **kwargs: FakeResponse({"online": True, "ready": False}),
+    )
+
+    assert hls_service._check_active("stream-test") is True
+
+
+def test_check_active_raises_on_authentication_error(monkeypatch):
+    monkeypatch.setattr(
+        hls_service.httpx,
+        "get",
+        lambda *args, **kwargs: FakeResponse(status_code=401),
+    )
+
+    with pytest.raises(hls_service.MediaMTXProbeError, match="HTTP 401"):
+        hls_service._check_active("stream-test")
+
+
+def test_check_active_returns_false_when_path_does_not_exist(monkeypatch):
+    monkeypatch.setattr(
+        hls_service.httpx,
+        "get",
+        lambda *args, **kwargs: FakeResponse(status_code=404),
+    )
+
+    assert hls_service._check_active("stream-test") is False
 
 
 def test_start_hls_stream_registers_starting_stream(monkeypatch):
@@ -62,3 +114,27 @@ def test_stop_hls_stream_removes_entry_and_sends_callback(monkeypatch):
             "/live/stream-03/index.m3u8",
         )
     ]
+
+
+def test_hook_event_updates_once_and_is_idempotent(monkeypatch):
+    callbacks = []
+    monkeypatch.setattr(hls_service, "_check_active", lambda _: False)
+    monkeypatch.setattr(
+        hls_service,
+        "send_callback",
+        lambda *args: callbacks.append(args),
+    )
+    hls_service.start_hls_stream(
+        camera_id="camera-hook",
+        input_url="rtmp://localhost/live/stream-hook",
+        callback_url="http://backend/internal/streams/callback",
+    )
+
+    first = hls_service.handle_mediamtx_event("live/stream-hook", "online")
+    duplicate = hls_service.handle_mediamtx_event("live/stream-hook", "online")
+    offline = hls_service.handle_mediamtx_event("live/stream-hook", "offline")
+
+    assert first["matched_streams"] == 1
+    assert duplicate["matched_streams"] == 0
+    assert offline["matched_streams"] == 1
+    assert [callback[2] for callback in callbacks] == ["RUNNING", "STARTING"]
