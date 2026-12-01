@@ -1,0 +1,51 @@
+services:
+  media-api:
+    image: ${MEDIA_IMAGE:?MEDIA_IMAGE must be set}
+    env_file:
+      - ${RUNTIME_ENV_FILE:-.env.production}
+    restart: unless-stopped
+    depends_on:
+      mediamtx:
+        condition: service_started
+    ports:
+      - "9000:9000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:9000/health', timeout=2)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  mediamtx:
+    image: bluenviron/mediamtx:1
+    env_file:
+      - ${RUNTIME_ENV_FILE:-.env.production}
+    restart: unless-stopped
+    ports:
+      - "1935:1935"
+      - "8189:8189/udp"
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+
+  caddy:
+    image: caddy:2-alpine
+    env_file:
+      - ${RUNTIME_ENV_FILE:-.env.production}
+    restart: unless-stopped
+    depends_on:
+      - mediamtx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

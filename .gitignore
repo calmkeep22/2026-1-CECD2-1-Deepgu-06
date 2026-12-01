@@ -8,6 +8,10 @@ __pycache__/
 
 # 환경
 .env
+.env.*
+!.env.example
+!.env.*.example
+.deploy-image
 
 # 모델 가중치
 *.pt
