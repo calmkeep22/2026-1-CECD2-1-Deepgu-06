@@ -1,11 +1,13 @@
 import json
-from datetime import datetime
+from datetime import datetime, UTC
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.clients import s3_client
 from app.core.enums import EventStatus
 from app.core.exceptions import AppException
+from app.models.camera import Camera
 from app.models.event import Event
 from app.schemas.event import EventCreateRequest
 
@@ -14,7 +16,37 @@ class EventService:
     ALLOWED_STATUSES = {s.value for s in EventStatus}
 
     @staticmethod
+    def _require_camera(db: Session, camera_id: str) -> Camera:
+        camera = db.query(Camera).filter(Camera.camera_id == camera_id).first()
+        if camera is None:
+            raise AppException(
+                status_code=404,
+                code="CAMERA_NOT_FOUND",
+                message="존재하지 않는 카메라입니다.",
+            )
+        return camera
+
+    @staticmethod
+    def _find_ai_event(
+        db: Session,
+        camera_id: str,
+        ai_event_id: str | None,
+    ) -> Event | None:
+        if not ai_event_id:
+            return None
+        return (
+            db.query(Event)
+            .filter(
+                Event.camera_id == camera_id,
+                Event.ai_event_id == ai_event_id,
+            )
+            .first()
+        )
+
+    @staticmethod
     def create(db: Session, payload: EventCreateRequest, video_bytes: bytes | None) -> Event:
+        EventService._require_camera(db, payload.camera_id)
+
         s3_key = None
         if video_bytes:
             s3_key = s3_client.upload_event_video(video_bytes, payload.camera_id, payload.detected_at)
@@ -27,10 +59,18 @@ class EventService:
             description=payload.description,
             s3_key=s3_key,
             status=EventStatus.UNREVIEWED.value,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(UTC).replace(tzinfo=None),
         )
         db.add(event)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise AppException(
+                status_code=409,
+                code="EVENT_INTEGRITY_ERROR",
+                message="이벤트 저장 중 무결성 오류가 발생했습니다.",
+            ) from exc
         db.refresh(event)
         return event
 
@@ -45,6 +85,12 @@ class EventService:
         video_bytes: bytes | None = None,
         thumbnail_bytes_list: list[bytes] | None = None,
     ) -> Event:
+        EventService._require_camera(db, payload.camera_id)
+
+        existing = EventService._find_ai_event(db, payload.camera_id, ai_event_id)
+        if existing is not None:
+            return existing
+
         s3_key = None
         if video_bytes:
             s3_key = s3_client.upload_event_video(video_bytes, payload.camera_id, payload.detected_at)
@@ -72,10 +118,21 @@ class EventService:
             s3_key=s3_key,
             thumbnail_s3_keys=json.dumps(thumbnail_keys, ensure_ascii=False) if thumbnail_keys else None,
             status=EventStatus.UNREVIEWED.value,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(UTC).replace(tzinfo=None),
         )
         db.add(event)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            existing = EventService._find_ai_event(db, payload.camera_id, ai_event_id)
+            if existing is not None:
+                return existing
+            raise AppException(
+                status_code=409,
+                code="EVENT_INTEGRITY_ERROR",
+                message="이벤트 저장 중 무결성 오류가 발생했습니다.",
+            ) from exc
         db.refresh(event)
         return event
 
