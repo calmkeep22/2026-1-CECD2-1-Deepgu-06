@@ -6,34 +6,54 @@ on:
     paths:
       - ".github/workflows/be-cd.yml"
       - "BE/**"
+      - "deploy/backend/**"
+      - "deploy/scripts/deploy-backend.sh"
   pull_request:
     branches: [main]
     paths:
       - ".github/workflows/be-cd.yml"
       - "BE/**"
+      - "deploy/backend/**"
+      - "deploy/scripts/deploy-backend.sh"
   workflow_dispatch:
 
 permissions:
-  id-token: write
   contents: read
 
 env:
-  ECR_REPOSITORY: backend-server
-  CONTAINER_NAME: backend-api
+  AWS_REGION: ap-northeast-2
+  ECR_REPOSITORY: deepgu-backend
 
 jobs:
   ci:
-    name: Build Test Image
+    name: Test and build backend
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            BE/requirements.txt
+            BE/requirements-test.txt
+
+      - name: Install dependencies
+        working-directory: BE
+        run: pip install -r requirements.txt -r requirements-test.txt
+
+      - name: Run tests
+        working-directory: BE
+        run: python -m pytest -q
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build Docker image
+      - name: Build test image
         uses: docker/build-push-action@v6
         with:
           context: ./BE
@@ -41,59 +61,43 @@ jobs:
           load: true
           push: false
           platforms: linux/amd64
-          tags: backend-server:ci-${{ github.sha }}
+          tags: deepgu-backend:ci-${{ github.sha }}
 
-      - name: Smoke test container
+      - name: Smoke test image
+        shell: bash
         run: |
-          set -euxo pipefail
+          set -euo pipefail
+          trap 'docker logs be-ci-test || true; docker rm -f be-ci-test || true' EXIT
 
           docker run -d \
             --name be-ci-test \
             -p 8000:8000 \
             -e APP_ENV=ci \
-            -e APP_HOST=0.0.0.0 \
-            -e APP_PORT=8000 \
             -e DB_HOST=dummy \
             -e DB_PORT=3306 \
             -e DB_NAME=dummy \
             -e DB_USER=dummy \
             -e DB_PASSWORD=dummy \
-            -e JWT_SECRET_KEY=ci-test-jwt-secret \
-            -e CALLBACK_SECRET=ci-test-callback-secret \
-            backend-server:ci-${{ github.sha }}
+            -e JWT_SECRET_KEY=ci-jwt-secret \
+            -e CALLBACK_SECRET=ci-callback-secret \
+            deepgu-backend:ci-${{ github.sha }}
 
-          echo "=== container status ==="
-          docker ps -a
-
-          for i in {1..20}; do
-            if ! docker ps --format '{{.Names}}' | grep -q '^be-ci-test$'; then
-              echo "container exited early"
-              docker logs be-ci-test || true
-              exit 1
-            fi
-
-            code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/health || true)
-            if [ "$code" = "200" ]; then
-              echo "health check passed"
-              docker stop be-ci-test
-              docker rm be-ci-test
+          for _ in {1..20}; do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/health || true)" = "200" ]; then
               exit 0
             fi
-
             sleep 3
           done
-
-          echo "health check failed"
-          docker logs be-ci-test || true
-          docker stop be-ci-test || true
-          docker rm be-ci-test || true
           exit 1
 
-  cd:
-    name: Push to ECR and Deploy to EC2
+  deploy:
+    name: Push image and deploy backend
     needs: ci
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Checkout
@@ -102,16 +106,17 @@ jobs:
       - name: Configure AWS credentials with OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets.AWS_GITHUB_ACTIONS_ROLE_ARN }}
-          aws-region: ${{ secrets.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Login to Amazon ECR
+        id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build and push image to ECR
+      - name: Build and push image
         uses: docker/build-push-action@v6
         with:
           context: ./BE
@@ -119,87 +124,44 @@ jobs:
           push: true
           platforms: linux/amd64
           tags: |
-            ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPOSITORY }}:dev-${{ github.sha }}
-            ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPOSITORY }}:latest
+            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest
 
-      - name: Deploy on EC2
-        uses: appleboy/ssh-action@v1.2.2
-        with:
-          host: ${{ secrets.EC2_HOST_BE }}
-          username: ${{ secrets.EC2_USER }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          script: |
-            set -euxo pipefail
+      - name: Deploy through Systems Manager
+        env:
+          INSTANCE_ID: ${{ vars.BACKEND_INSTANCE_ID }}
+          IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}
+          IMAGE_TAG: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$INSTANCE_ID"
 
-            IMAGE_URI=${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPOSITORY }}
-            IMAGE_TAG=dev-${{ github.sha }}
-            CONTAINER_NAME=${{ env.CONTAINER_NAME }}
+          REMOTE_COMMAND=$(cat <<EOF
+          set -euo pipefail
+          REPO_DIR=/opt/deepgu
+          if [ ! -d "\$REPO_DIR/.git" ]; then
+            git clone --branch main --single-branch https://github.com/calmkeep22/2026-1-CECD2-1-Deepgu-06.git "\$REPO_DIR"
+          else
+            git -C "\$REPO_DIR" checkout main
+            git -C "\$REPO_DIR" pull --ff-only origin main
+          fi
+          AWS_REGION='$AWS_REGION' IMAGE_URI='$IMAGE_URI' IMAGE_TAG='$IMAGE_TAG' bash "\$REPO_DIR/deploy/scripts/deploy-backend.sh"
+          EOF
+          )
 
-            aws ecr get-login-password --region ${{ secrets.AWS_REGION }} | \
-              sudo docker login --username AWS --password-stdin \
-              ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com
+          PARAMETERS=$(jq -n --arg command "$REMOTE_COMMAND" '{commands: [$command]}')
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --parameters "$PARAMETERS" \
+            --comment "Deploy backend $IMAGE_TAG" \
+            --query 'Command.CommandId' \
+            --output text)
 
-            sudo docker pull $IMAGE_URI:$IMAGE_TAG
-
-            sudo docker stop $CONTAINER_NAME || true
-            sudo docker rm $CONTAINER_NAME || true
-
-            sudo docker run -d \
-              --name $CONTAINER_NAME \
-              --restart unless-stopped \
-              -p 8000:8000 \
-              -e APP_ENV=prod \
-              -e APP_HOST=0.0.0.0 \
-              -e APP_PORT=8000 \
-              -e DB_HOST='${{ secrets.DB_HOST }}' \
-              -e DB_PORT='${{ secrets.DB_PORT }}' \
-              -e DB_NAME='${{ secrets.DB_NAME }}' \
-              -e DB_USER='${{ secrets.DB_USER }}' \
-              -e DB_PASSWORD='${{ secrets.DB_PASSWORD }}' \
-              -e MEDIA_SERVER_BASE_URL='${{ secrets.MEDIA_SERVER_BASE_URL }}' \
-              -e APP_BASE_URL='${{ secrets.BE_BASE_URL }}' \
-              -e CALLBACK_SECRET='${{ secrets.CALLBACK_SECRET }}' \
-              -e JWT_SECRET_KEY='${{ secrets.JWT_SECRET_KEY }}' \
-              -e S3_BUCKET_NAME='${{ secrets.S3_BUCKET_NAME }}' \
-              -e AWS_REGION='${{ secrets.AWS_REGION }}' \
-              -e S3_PRESIGNED_EXPIRES=3600 \
-              $IMAGE_URI:$IMAGE_TAG
-
-            sleep 5
-
-            if ! sudo docker ps --format '{{.Names}}' | grep -q "^$CONTAINER_NAME$"; then
-              echo "container exited early"
-              sudo docker logs $CONTAINER_NAME || true
-              exit 1
-            fi
-
-      - name: Health check on EC2
-        uses: appleboy/ssh-action@v1.2.2
-        with:
-          host: ${{ secrets.EC2_HOST_BE }}
-          username: ${{ secrets.EC2_USER }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          script: |
-            set -euxo pipefail
-
-            CONTAINER_NAME=${{ env.CONTAINER_NAME }}
-
-            for i in {1..20}; do
-              if ! sudo docker ps --format '{{.Names}}' | grep -q "^$CONTAINER_NAME$"; then
-                echo "container is not running"
-                sudo docker logs $CONTAINER_NAME || true
-                exit 1
-              fi
-
-              code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/health || true)
-              if [ "$code" = "200" ]; then
-                echo "health check passed"
-                exit 0
-              fi
-
-              sleep 3
-            done
-
-            echo "health check failed"
-            sudo docker logs $CONTAINER_NAME || true
-            exit 1
+          set +e
+          aws ssm wait command-executed --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID"
+          STATUS=$?
+          set -e
+          aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID"
+          exit "$STATUS"

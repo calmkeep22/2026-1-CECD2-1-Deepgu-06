@@ -1,0 +1,7 @@
+{$MEDIA_DOMAIN} {
+	encode zstd gzip
+
+	@webrtc path_regexp webrtc ^/.*/(whep|whip)(/.*)?$
+	reverse_proxy @webrtc mediamtx:8889
+	reverse_proxy mediamtx:8888
+}
