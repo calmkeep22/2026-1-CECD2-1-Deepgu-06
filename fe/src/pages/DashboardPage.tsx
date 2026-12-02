@@ -131,6 +131,7 @@ const DashboardPage = () => {
               {hlsUrl
                 ? (
                   <LiveVideoPlayer
+                    cameraId={selected.cameraId}
                     hlsUrl={hlsUrl}
                     mediaServerUrl={MEDIA_SERVER_URL}
                     webrtcBaseUrl={WEBRTC_BASE_URL}

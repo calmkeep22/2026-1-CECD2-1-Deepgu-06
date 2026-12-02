@@ -13,6 +13,7 @@ os.environ.setdefault("DB_USER", "deepgu_test")
 os.environ.setdefault("DB_PASSWORD", "deepgu_test_password")
 os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret")
 os.environ.setdefault("CALLBACK_SECRET", "test-callback-secret")
+os.environ.setdefault("MEDIA_TOKEN_SECRET", "test-media-token-secret")
 
 from app.core.auth import get_current_user, require_admin  # noqa: E402
 from app.core.database import get_db  # noqa: E402

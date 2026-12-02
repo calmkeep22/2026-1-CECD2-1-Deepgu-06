@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getApiErrorMessage } from "../api/client";
-import { getCameras, deleteCamera } from "../api/camera";
+import { getCameras, deleteCamera, issueCameraPublishToken } from "../api/camera";
 import type { Camera } from "../api/camera";
 import Layout from "../components/Layout";
 import { useAuth } from "../context/AuthContext";
@@ -20,10 +20,28 @@ const CamerasPage = () => {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [issuing, setIssuing] = useState<string | null>(null);
 
   const load = () => {
     setLoading(true);
     getCameras().then(setCameras).catch(console.error).finally(() => setLoading(false));
+  };
+
+  const handleIssuePublishUrl = async (cam: Camera) => {
+    setIssuing(cam.cameraId);
+    try {
+      const credentials = await issueCameraPublishToken(cam.cameraId);
+      try {
+        await navigator.clipboard.writeText(credentials.publishUrl);
+        alert("카메라 전용 송출 URL을 복사했습니다. 외부에 공개하지 마세요.");
+      } catch {
+        window.prompt("아래 카메라 전용 송출 URL을 복사하세요.", credentials.publishUrl);
+      }
+    } catch (err: any) {
+      alert(getApiErrorMessage(err, "송출 URL 발급 실패"));
+    } finally {
+      setIssuing(null);
+    }
   };
 
   useEffect(() => { load(); }, []);
@@ -100,7 +118,7 @@ const CamerasPage = () => {
                 <th>위치</th>
                 <th>카메라 ID</th>
                 <th>상태</th>
-                {user?.role === "ADMIN" && <th style={{ width: 80 }}>관리</th>}
+                {user?.role === "ADMIN" && <th style={{ width: 180 }}>관리</th>}
               </tr>
             </thead>
             <tbody>
@@ -121,13 +139,22 @@ const CamerasPage = () => {
                   </td>
                   {user?.role === "ADMIN" && (
                     <td onClick={e => e.stopPropagation()}>
-                      <button
-                        className="btn sm danger"
-                        onClick={() => handleDelete(cam)}
-                        disabled={deleting === cam.cameraId}
-                      >
-                        삭제
-                      </button>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button
+                          className="btn sm"
+                          onClick={() => handleIssuePublishUrl(cam)}
+                          disabled={issuing === cam.cameraId}
+                        >
+                          {issuing === cam.cameraId ? "발급 중" : "송출 URL"}
+                        </button>
+                        <button
+                          className="btn sm danger"
+                          onClick={() => handleDelete(cam)}
+                          disabled={deleting === cam.cameraId}
+                        >
+                          삭제
+                        </button>
+                      </div>
                     </td>
                   )}
                 </tr>

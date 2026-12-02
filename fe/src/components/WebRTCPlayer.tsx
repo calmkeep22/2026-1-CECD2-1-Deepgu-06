@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 interface Props {
   whepUrl: string;
+  authToken: string;
   onConnected?: () => void;
   onError?: (error: Error) => void;
   playbackTimeoutMs?: number;
@@ -36,6 +37,7 @@ const round = (value: number, digits = 1) => Number(value.toFixed(digits));
 
 const WebRTCPlayer = ({
   whepUrl,
+  authToken,
   onConnected,
   onError,
   playbackTimeoutMs = 15_000,
@@ -246,6 +248,7 @@ const WebRTCPlayer = ({
           headers: {
             "Content-Type": "application/sdp",
             Accept: "application/sdp",
+            Authorization: `Bearer ${authToken}`,
           },
           body: pc.localDescription?.sdp,
           signal: abortController.signal,
@@ -284,10 +287,14 @@ const WebRTCPlayer = ({
       pc.close();
       pcRef.current = null;
       if (sessionUrl) {
-        fetch(sessionUrl, { method: "DELETE", keepalive: true }).catch(() => {});
+        fetch(sessionUrl, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${authToken}` },
+          keepalive: true,
+        }).catch(() => {});
       }
     };
-  }, [diagnostics, onConnected, onError, playbackTimeoutMs, whepUrl]);
+  }, [authToken, diagnostics, onConnected, onError, playbackTimeoutMs, whepUrl]);
 
   const downloadCsv = () => {
     if (samplesRef.current.length === 0) return;

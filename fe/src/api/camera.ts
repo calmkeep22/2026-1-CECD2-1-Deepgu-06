@@ -16,6 +16,15 @@ export interface CameraDetail extends Camera {
   updatedAt: string;
 }
 
+export interface CameraPublishCredentials {
+  publishToken: string;
+  publishTokenExpiresAt: string;
+  publishUrl: string;
+  path?: string;
+}
+
+export type CreatedCamera = CameraDetail & CameraPublishCredentials;
+
 export interface StreamStatus {
   camera_id: string;
   camera_status: string;
@@ -26,6 +35,13 @@ export interface StreamStatus {
     started_at: string;
     stopped_at: string | null;
   } | null;
+}
+
+export interface MediaToken {
+  token: string;
+  token_type: "Bearer";
+  expires_at: string;
+  path: string;
 }
 
 export const getCameras = async (): Promise<Camera[]> => {
@@ -44,8 +60,13 @@ export const createCamera = async (data: {
   location: string;
   streamKey: string;
   description?: string;
-}) => {
+}): Promise<CreatedCamera> => {
   const res = await client.post("/api/cameras", data);
+  return res.data.data;
+};
+
+export const issueCameraPublishToken = async (cameraId: string): Promise<CameraPublishCredentials> => {
+  const res = await client.post(`/api/cameras/${cameraId}/publish-token`, {});
   return res.data.data;
 };
 
@@ -66,6 +87,11 @@ export const stopStream = async (cameraId: string) => {
 
 export const getStreamStatus = async (cameraId: string): Promise<StreamStatus> => {
   const res = await client.get(`/api/cameras/${cameraId}/stream`);
+  return res.data.data;
+};
+
+export const getMediaToken = async (cameraId: string): Promise<MediaToken> => {
+  const res = await client.post(`/api/cameras/${cameraId}/media-token`, {});
   return res.data.data;
 };
 

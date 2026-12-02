@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import get_current_user, require_admin
 from app.core.database import get_db
 from app.core.exceptions import AppException
+from app.core.media_token import build_publish_url, create_media_publish_token
 from app.models.user import User
 from app.schemas.camera import CameraCreateRequest, CameraUpdateRequest
 from app.services.camera_access_policy import CameraAccessPolicy
@@ -42,6 +43,18 @@ def serialize_camera_detail(camera, *, include_stream_key: bool = False):
     return data
 
 
+def serialize_publish_credentials(camera):
+    token, expires_at = create_media_publish_token(
+        camera_id=camera.camera_id,
+        stream_key=camera.stream_key,
+    )
+    return {
+        "publishToken": token,
+        "publishTokenExpiresAt": expires_at,
+        "publishUrl": build_publish_url(stream_key=camera.stream_key, token=token),
+    }
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_camera(
     payload: CameraCreateRequest,
@@ -49,7 +62,25 @@ def create_camera(
     _: User = Depends(require_admin),
 ):
     camera = CameraService.create_camera(db, payload)
-    return success_response(data=serialize_camera_detail(camera, include_stream_key=True))
+    data = serialize_camera_detail(camera, include_stream_key=True)
+    data.update(serialize_publish_credentials(camera))
+    return success_response(data=data)
+
+
+@router.post("/{cameraId}/publish-token")
+def issue_camera_publish_token(
+    cameraId: str,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    camera = CameraService.get_camera_by_camera_id(db, cameraId)
+    if not camera:
+        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
+    if not camera.active:
+        raise AppException(status_code=409, code="CAMERA_INACTIVE", message="비활성화된 카메라입니다.")
+    credentials = serialize_publish_credentials(camera)
+    credentials["path"] = f"live/{camera.stream_key}"
+    return success_response(data=credentials)
 
 
 @router.get("")

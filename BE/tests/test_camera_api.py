@@ -56,6 +56,25 @@ def test_admin_can_create_camera(client, monkeypatch):
     assert response.status_code == 201
     assert response.json()["data"]["cameraId"] == "camera-01"
     assert response.json()["data"]["location"] is None
+    assert response.json()["data"]["publishUrl"].startswith(
+        "rtmp://localhost:1935/live/stream-01?token="
+    )
+
+
+def test_admin_can_reissue_camera_publish_token(client, monkeypatch):
+    camera = make_camera()
+    monkeypatch.setattr(
+        camera_api.CameraService,
+        "get_camera_by_camera_id",
+        lambda db, camera_id: camera,
+    )
+
+    response = client.post("/api/cameras/camera-01/publish-token")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["path"] == "live/stream-01"
+    assert data["publishUrl"].startswith("rtmp://localhost:1935/live/stream-01?token=")
 
 
 def test_duplicate_camera_id_returns_conflict(client, monkeypatch):

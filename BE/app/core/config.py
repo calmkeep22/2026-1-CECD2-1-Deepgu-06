@@ -31,6 +31,14 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 24
 
+    media_token_secret: str = ""
+    media_token_algorithm: str = "HS256"
+    media_token_expire_seconds: int = 15 * 60
+    media_publish_token_expire_days: int = 30
+    media_token_issuer: str = "deepgu-backend"
+    media_token_audience: str = "mediamtx"
+    media_rtmp_base_url: str = "rtmp://localhost:1935"
+
     demo_enabled: bool = False
     demo_user_email: str = "demo@deepgu.local"
     demo_token_expire_minutes: int = 30
@@ -50,6 +58,16 @@ class Settings(BaseSettings):
             raise ValueError("JWT_SECRET_KEY must not be empty")
         if self.APP_ENV.lower() == "production" and not self.callback_secret.strip():
             raise ValueError("CALLBACK_SECRET must not be empty in production")
+        if self.APP_ENV.lower() == "production" and not self.media_token_secret.strip():
+            raise ValueError("MEDIA_TOKEN_SECRET must not be empty in production")
+        if self.APP_ENV.lower() == "production" and "localhost" in self.media_rtmp_base_url.lower():
+            raise ValueError("MEDIA_RTMP_BASE_URL must use the public media host in production")
+        if not self.media_rtmp_base_url.startswith(("rtmp://", "rtmps://")):
+            raise ValueError("MEDIA_RTMP_BASE_URL must start with rtmp:// or rtmps://")
+        if self.media_token_expire_seconds < 60:
+            raise ValueError("MEDIA_TOKEN_EXPIRE_SECONDS must be at least 60")
+        if self.media_publish_token_expire_days < 1:
+            raise ValueError("MEDIA_PUBLISH_TOKEN_EXPIRE_DAYS must be at least 1")
         if self.demo_enabled and not self.demo_user_email.strip():
             raise ValueError("DEMO_USER_EMAIL must not be empty when demo mode is enabled")
         return self

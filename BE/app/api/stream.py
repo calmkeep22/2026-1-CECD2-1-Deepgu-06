@@ -5,10 +5,12 @@ from app.core.auth import get_current_user
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import AppException
+from app.core.media_token import create_media_read_token
 from app.models.user import User
 from app.schemas.common import ApiResponse
 from app.schemas.stream import (
     StreamControlResponse,
+    MediaTokenResponse,
     StreamSessionItem,
     StreamStatusResponse,
 )
@@ -29,6 +31,44 @@ def _check_camera_access(camera_id: str, current_user: User, db: Session) -> Non
         raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
     if not access_policy.can_access(camera):
         raise AppException(status_code=403, code="ACCESS_DENIED", message="접근 권한이 없습니다.")
+
+
+def _get_authorized_camera(camera_id: str, current_user: User, db: Session):
+    access_policy = CameraAccessPolicy(db, current_user)
+    camera = access_policy.get_camera(camera_id)
+    if not camera:
+        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
+    if not access_policy.can_access(camera):
+        raise AppException(status_code=403, code="ACCESS_DENIED", message="접근 권한이 없습니다.")
+    if not camera.active:
+        raise AppException(status_code=409, code="CAMERA_INACTIVE", message="비활성화된 카메라입니다.")
+    return camera
+
+
+@router.post(
+    "/{camera_id}/media-token",
+    response_model=ApiResponse[MediaTokenResponse],
+    status_code=status.HTTP_200_OK,
+)
+def issue_media_token(
+    camera_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if getattr(current_user, "is_demo_session", False) and camera_id != settings.demo_camera_id:
+        raise AppException(status_code=403, code="FORBIDDEN", message="체험 카메라만 사용할 수 있습니다.")
+    camera = _get_authorized_camera(camera_id, current_user, db)
+    token, expires_at = create_media_read_token(
+        user_id=current_user.id,
+        camera_id=camera.camera_id,
+        stream_key=camera.stream_key,
+    )
+    data = MediaTokenResponse(
+        token=token,
+        expires_at=expires_at,
+        path=f"live/{camera.stream_key}",
+    )
+    return ApiResponse(success=True, data=data)
 
 
 @router.post(

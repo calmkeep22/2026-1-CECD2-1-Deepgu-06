@@ -29,6 +29,13 @@ class StreamStatusResponse(BaseModel):
     current_session: StreamSessionItem | None
 
 
+class MediaTokenResponse(BaseModel):
+    token: str
+    token_type: str = "Bearer"
+    expires_at: datetime
+    path: str
+
+
 class StreamCallbackRequest(BaseModel):
     camera_id: str
     status: str

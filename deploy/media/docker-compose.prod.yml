@@ -31,6 +31,7 @@ services:
       # dedicated ICE listener below. Always advertise the public media host
       # instead of Docker's private interface address.
       MTX_WEBRTCADDITIONALHOSTS: ${MEDIA_DOMAIN:?MEDIA_DOMAIN must be set}
+      MTX_AUTHHTTPADDRESS: "http://media-api:9000/internal/mediamtx/auth?secret=${MEDIAMTX_AUTH_SECRET:?MEDIAMTX_AUTH_SECRET must be set}"
     restart: unless-stopped
     ports:
       - "1935:1935"
