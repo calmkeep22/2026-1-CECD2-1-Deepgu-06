@@ -18,6 +18,14 @@ fi
 REGISTRY="${IMAGE_URI%%/*}"
 aws ecr get-login-password --region "$AWS_REGION" \
   | docker login --username AWS --password-stdin "$REGISTRY"
+
+# This host receives a unique image tag on every deployment. Keep the image
+# used by the running containers, but remove older unreferenced images and
+# build cache before pulling so the root volume cannot fill indefinitely.
+docker image prune --all --force
+docker builder prune --all --force
+docker system df
+
 docker pull "$IMAGE_URI:$IMAGE_TAG"
 docker pull "$IMAGE_URI:$MEDIAMTX_IMAGE_TAG"
 
@@ -37,6 +45,10 @@ for _ in {1..20}; do
     exec -T media-api python -c \
       "import urllib.request; urllib.request.urlopen('http://localhost:9000/health', timeout=3)"; then
     echo "Media deployment is healthy."
+    # The previous release becomes unreferenced only after Compose replaces
+    # the containers, so clean it up after the health check as well.
+    docker image prune --all --force
+    docker builder prune --all --force
     exit 0
   fi
   sleep 3
