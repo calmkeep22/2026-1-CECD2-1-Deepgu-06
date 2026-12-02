@@ -107,7 +107,7 @@ const WebRTCPlayer = ({
           if (pc.connectionState === "disconnected") {
             fail(new Error("WebRTC connection remained disconnected"));
           }
-        }, 3_000);
+        }, 5_000);
       }
     };
 
@@ -255,9 +255,10 @@ const WebRTCPlayer = ({
         if (location) sessionUrl = new URL(location, whepUrl).toString();
         const sdp = await res.text();
         await pc.setRemoteDescription({ type: "answer", sdp });
-        const playback = waitForPlayback();
-        await video.play();
-        await playback;
+        // Attach rejection handlers to both promises immediately. Otherwise a
+        // playback timeout can be reported as an unhandled rejection while
+        // play() is still waiting for the first decodable frame.
+        await Promise.all([video.play(), waitForPlayback()]);
         if (!cancelled) {
           onConnected?.();
           if (diagnostics) {

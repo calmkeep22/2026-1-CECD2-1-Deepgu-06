@@ -26,6 +26,11 @@ services:
     image: ${MEDIAMTX_IMAGE:?MEDIAMTX_IMAGE must be set}
     env_file:
       - ${RUNTIME_ENV_FILE:-.env.production}
+    environment:
+      # WHEP signaling travels through HTTPS, but the media packets use the
+      # dedicated ICE listener below. Always advertise the public media host
+      # instead of Docker's private interface address.
+      MTX_WEBRTCADDITIONALHOSTS: ${MEDIA_DOMAIN:?MEDIA_DOMAIN must be set}
     restart: unless-stopped
     ports:
       - "1935:1935"
