@@ -12,6 +12,8 @@ const CameraRegisterPage = () => {
   const [form, setForm] = useState({ cameraId: "", name: "", location: "", streamKey: "", description: "" });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [publishUrl, setPublishUrl] = useState("");
+  const [copied, setCopied] = useState(false);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setForm({ ...form, [e.target.name]: e.target.value });
@@ -34,14 +36,14 @@ const CameraRegisterPage = () => {
   const handleSubmit = async () => {
     setLoading(true);
     try {
-      await createCamera({
+      const created = await createCamera({
         cameraId: form.cameraId,
         name: form.name,
         location: form.location,
         streamKey: form.streamKey,
         description: form.description,
       });
-      navigate("/cameras");
+      setPublishUrl(created.publishUrl);
     } catch (err: any) {
       setError(getApiErrorMessage(err, "카메라 등록에 실패했습니다."));
       setStep(0);
@@ -49,6 +51,39 @@ const CameraRegisterPage = () => {
       setLoading(false);
     }
   };
+
+  const copyPublishUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(publishUrl);
+      setCopied(true);
+    } catch {
+      window.prompt("아래 카메라 전용 송출 URL을 복사하세요.", publishUrl);
+    }
+  };
+
+  if (publishUrl) {
+    return (
+      <Layout title="카메라 등록 완료" subtitle="OBS 또는 카메라 송출 설정에 아래 URL을 사용하세요">
+        <div className="register-shell">
+          <div className="card" style={{ padding: 28, display: "flex", flexDirection: "column", gap: 18 }}>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>송출 URL이 발급되었습니다</div>
+              <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                이 URL에는 카메라 전용 인증 토큰이 포함되어 있습니다. 외부에 공개하지 마세요.
+              </div>
+            </div>
+            <div className="mono" style={{ padding: 14, background: "var(--bg-soft)", borderRadius: 8, overflowWrap: "anywhere", fontSize: 12 }}>
+              {publishUrl}
+            </div>
+            <div className="form-actions">
+              <button className="btn" onClick={copyPublishUrl}>{copied ? "복사됨" : "송출 URL 복사"}</button>
+              <button className="btn primary" onClick={() => navigate("/cameras")}>완료</button>
+            </div>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
 
   return (
     <Layout title="카메라 등록" subtitle="새 카메라를 시스템에 등록합니다">

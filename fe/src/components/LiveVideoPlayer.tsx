@@ -1,8 +1,10 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { getMediaToken } from "../api/camera";
 import VideoPlayer from "./VideoPlayer";
 import WebRTCPlayer from "./WebRTCPlayer";
 
 interface Props {
+  cameraId: string;
   hlsUrl: string;
   mediaServerUrl: string;
   webrtcBaseUrl?: string;
@@ -16,11 +18,12 @@ const getStreamName = (hlsUrl: string) => {
   return match?.[1] ?? null;
 };
 
-interface PlaybackProps extends Omit<Props, "webrtcBaseUrl"> {
+interface PlaybackProps extends Omit<Props, "cameraId" | "webrtcBaseUrl"> {
   whepUrl: string | null;
+  mediaToken: string;
 }
 
-const Playback = ({ hlsUrl, mediaServerUrl, whepUrl, diagnostics }: PlaybackProps) => {
+const Playback = ({ hlsUrl, mediaServerUrl, whepUrl, mediaToken, diagnostics }: PlaybackProps) => {
   const [mode, setMode] = useState<PlaybackMode>(whepUrl ? "connecting" : "hls");
 
   const handleWebRTCConnected = useCallback(() => setMode("webrtc"), []);
@@ -39,6 +42,7 @@ const Playback = ({ hlsUrl, mediaServerUrl, whepUrl, diagnostics }: PlaybackProp
       {(mode === "connecting" || mode === "webrtc") && whepUrl ? (
         <WebRTCPlayer
           whepUrl={whepUrl}
+          authToken={mediaToken}
           onConnected={handleWebRTCConnected}
           onError={handleWebRTCError}
           diagnostics={diagnostics}
@@ -47,6 +51,7 @@ const Playback = ({ hlsUrl, mediaServerUrl, whepUrl, diagnostics }: PlaybackProp
         <VideoPlayer
           hlsUrl={hlsUrl}
           mediaServerUrl={mediaServerUrl}
+          authToken={mediaToken}
           onError={handleHLSError}
         />
       )}
@@ -70,12 +75,51 @@ const Playback = ({ hlsUrl, mediaServerUrl, whepUrl, diagnostics }: PlaybackProp
   );
 };
 
-const LiveVideoPlayer = ({ hlsUrl, mediaServerUrl, webrtcBaseUrl = "", diagnostics = false }: Props) => {
+const LiveVideoPlayer = ({ cameraId, hlsUrl, mediaServerUrl, webrtcBaseUrl = "", diagnostics = false }: Props) => {
+  const [mediaToken, setMediaToken] = useState<string | null>(null);
+  const [tokenError, setTokenError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let refreshTimer: number | null = null;
+
+    const refresh = async () => {
+      try {
+        const issued = await getMediaToken(cameraId);
+        if (cancelled) return;
+        setMediaToken(issued.token);
+        setTokenError(false);
+        const expiresAt = new Date(issued.expires_at).getTime();
+        const refreshIn = Math.max(30_000, expiresAt - Date.now() - 120_000);
+        refreshTimer = window.setTimeout(refresh, refreshIn);
+      } catch (error) {
+        if (cancelled) return;
+        console.error("media token issuance failed", error);
+        setTokenError(true);
+      }
+    };
+
+    setMediaToken(null);
+    setTokenError(false);
+    void refresh();
+    return () => {
+      cancelled = true;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+    };
+  }, [cameraId]);
+
   const whepUrl = useMemo(() => {
     const streamName = getStreamName(hlsUrl);
     if (!webrtcBaseUrl || !streamName) return null;
     return `${webrtcBaseUrl.replace(/\/$/, "")}/live/${encodeURIComponent(streamName)}/whep`;
   }, [hlsUrl, webrtcBaseUrl]);
+
+  if (tokenError) {
+    return <div style={{ color: "rgba(255,255,255,.7)" }}>영상 접근 권한을 확인할 수 없습니다.</div>;
+  }
+  if (!mediaToken) {
+    return <div style={{ color: "rgba(255,255,255,.7)" }}>영상 접근 권한 확인 중...</div>;
+  }
 
   return (
     <Playback
@@ -83,6 +127,7 @@ const LiveVideoPlayer = ({ hlsUrl, mediaServerUrl, webrtcBaseUrl = "", diagnosti
       hlsUrl={hlsUrl}
       mediaServerUrl={mediaServerUrl}
       whepUrl={whepUrl}
+      mediaToken={mediaToken}
       diagnostics={diagnostics}
     />
   );

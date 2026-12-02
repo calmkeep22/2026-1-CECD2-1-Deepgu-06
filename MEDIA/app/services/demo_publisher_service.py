@@ -3,8 +3,12 @@ import logging
 import subprocess
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
+from urllib.parse import urlencode
+
+from jose import jwt
 
 from app.core.config import settings
 
@@ -20,6 +24,26 @@ class DemoPublisher:
 
 _publisher: DemoPublisher | None = None
 _lock = Lock()
+
+
+def _create_demo_publish_token() -> str:
+    now = datetime.now(UTC)
+    path = f"{settings.rtmp_app}/{settings.demo_stream_key}"
+    return jwt.encode(
+        {
+            "sub": f"camera:{settings.demo_camera_id}",
+            "type": "media-publish",
+            "camera_id": settings.demo_camera_id,
+            "path": path,
+            "actions": ["publish"],
+            "iss": settings.media_token_issuer,
+            "aud": settings.media_token_audience,
+            "iat": now,
+            "exp": now + timedelta(hours=1),
+        },
+        settings.media_token_secret,
+        algorithm=settings.media_token_algorithm,
+    )
 
 
 def is_demo_camera(camera_id: str) -> bool:
@@ -57,6 +81,7 @@ def _command(*, copy_codecs: bool | None = None) -> list[str]:
     output_url = (
         f"rtmp://{settings.rtmp_host}:{settings.rtmp_port}/"
         f"{settings.rtmp_app}/{settings.demo_stream_key}"
+        f"?{urlencode({'token': _create_demo_publish_token()})}"
     )
     if copy_codecs is None:
         copy_codecs = settings.demo_ffmpeg_copy_codecs and _can_copy_video(

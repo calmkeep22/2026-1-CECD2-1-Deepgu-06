@@ -14,9 +14,22 @@ cp deploy/backend/.env.production.example deploy/backend/.env.production
 cp deploy/media/.env.production.example deploy/media/.env.production
 ```
 
-The backend and media hosts must use the same `CALLBACK_SECRET`. Keep
+The backend and media hosts must use the same `CALLBACK_SECRET` and
+`MEDIA_TOKEN_SECRET`. The media token secret is separate from the login
+`JWT_SECRET_KEY`; it signs short-lived, path-scoped playback tokens only. Keep
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` empty on the backend host and
 attach an EC2 IAM role that grants access only to the production S3 bucket.
+
+Generate the runtime media secrets before the first authenticated deployment:
+
+```bash
+openssl rand -hex 32 # MEDIA_TOKEN_SECRET, copy the same value to both hosts
+openssl rand -hex 32 # MEDIAMTX_AUTH_SECRET, media host only
+```
+
+`MEDIA_TOKEN_SECRET` signs both short-lived viewer tokens and camera-scoped
+publisher tokens. Registering a camera or requesting a new publish URL from the
+admin UI does not require an EC2 environment change or container restart.
 
 ## One-time host bootstrap
 
@@ -66,14 +79,20 @@ the workflow when the new service is not healthy.
 
 ```bash
 curl https://api.deepgu.cloud/ready
-curl https://media.deepgu.cloud/live/test/index.m3u8
 sudo docker compose --env-file deploy/backend/.deploy-image -f deploy/backend/docker-compose.prod.yml ps
 sudo docker compose --env-file deploy/media/.deploy-image -f deploy/media/docker-compose.prod.yml ps
 ```
 
-The HLS verification returns 404 until an RTMP publisher is active. Publish to
-`rtmp://media.deepgu.cloud/live/<stream-key>` and open WHEP at
-`https://media.deepgu.cloud/live/<stream-key>/whep`.
+HLS and WHEP require the short-lived bearer token returned by
+`POST /api/cameras/<camera-id>/media-token`. The camera registration response or
+`POST /api/cameras/<camera-id>/publish-token` returns a complete OBS publish URL:
+
+```text
+rtmp://media.deepgu.cloud/live/<stream-key>?token=<camera-publish-token>
+```
+
+The signed token contains the exact path, `publish` permission, and expiration
+time. MediaMTX rejects the token when it is used for another camera path.
 
 ## Portfolio demo mode
 
@@ -116,6 +135,8 @@ a browser heartbeat.
 `DEMO_CAMERA_ID` must match on both hosts. `DEMO_STREAM_KEY` must match the
 selected camera's stored stream key. Keep `DEMO_FFMPEG_COPY_CODECS=true` for
 low CPU usage; encode the sample as described in `deploy/media/demo/README.md`.
+The managed FFmpeg publisher creates its own short-lived, path-scoped publish
+token from `MEDIA_TOKEN_SECRET` and appends it to its internal RTMP URL.
 
 After both services are ready, set `VITE_DEMO_ENABLED=true` in the Vercel
 Production environment and redeploy the frontend. Until then the public login

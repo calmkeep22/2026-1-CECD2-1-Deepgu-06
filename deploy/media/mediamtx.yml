@@ -1,25 +1,12 @@
 logLevel: info
 
-# Docker containers are not localhost from MediaMTX's point of view. Keep
-# publishing and playback public, while limiting control/metrics access to
-# loopback and Docker's private address range.
-authInternalUsers:
-  - user: any
-    pass:
-    ips: []
-    permissions:
-      - action: publish
-        path:
-      - action: read
-        path:
-      - action: playback
-        path:
-  - user: any
-    pass:
-    ips: ['127.0.0.1', '::1', '172.16.0.0/12']
-    permissions:
-      - action: api
-      - action: metrics
+# Publishing and live playback are authorized by the private media API.
+# Control and metrics stay outside this check and are network-restricted below.
+authMethod: http
+authHTTPAddress: http://media-api:9000/internal/mediamtx/auth
+authHTTPExclude:
+  - action: api
+  - action: metrics
 
 api: yes
 apiAddress: :9997

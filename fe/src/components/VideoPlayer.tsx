@@ -4,11 +4,12 @@ import Hls from "hls.js";
 interface Props {
   hlsUrl: string;
   mediaServerUrl: string;
+  authToken: string;
   onReady?: () => void;
   onError?: (error: Error) => void;
 }
 
-const VideoPlayer = ({ hlsUrl, mediaServerUrl, onReady, onError }: Props) => {
+const VideoPlayer = ({ hlsUrl, mediaServerUrl, authToken, onReady, onError }: Props) => {
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -29,6 +30,9 @@ const VideoPlayer = ({ hlsUrl, mediaServerUrl, onReady, onError }: Props) => {
 
     if (Hls.isSupported()) {
       const hls = new Hls({
+        xhrSetup: (xhr) => {
+          xhr.setRequestHeader("Authorization", `Bearer ${authToken}`);
+        },
         lowLatencyMode: true,
         backBufferLength: 0,
         maxBufferLength: 4,
@@ -95,7 +99,7 @@ const VideoPlayer = ({ hlsUrl, mediaServerUrl, onReady, onError }: Props) => {
         video.load();
       };
     }
-  }, [hlsUrl, mediaServerUrl, onError, onReady]);
+  }, [authToken, hlsUrl, mediaServerUrl, onError, onReady]);
 
   return (
     <video

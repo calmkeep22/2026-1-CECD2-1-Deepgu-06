@@ -41,12 +41,25 @@ class Settings(BaseSettings):
 
     instance_id: str = "media-instance-1"
     callback_secret: str
+    mediamtx_auth_secret: str = ""
+    media_token_secret: str = ""
+    media_token_algorithm: str = "HS256"
+    media_token_issuer: str = "deepgu-backend"
+    media_token_audience: str = "mediamtx"
     cors_origins: list[str] = ["http://localhost:5173"]
 
     @model_validator(mode="after")
     def validate_secrets(self):
         if self.app_env.lower() == "production" and not self.callback_secret.strip():
             raise ValueError("CALLBACK_SECRET must not be empty in production")
+        if self.app_env.lower() == "production":
+            required_secrets = {
+                "MEDIAMTX_AUTH_SECRET": self.mediamtx_auth_secret,
+                "MEDIA_TOKEN_SECRET": self.media_token_secret,
+            }
+            missing = [name for name, value in required_secrets.items() if not value.strip()]
+            if missing:
+                raise ValueError(f"{', '.join(missing)} must not be empty in production")
         if self.demo_enabled and self.demo_idle_timeout_seconds < 60:
             raise ValueError("DEMO_IDLE_TIMEOUT_SECONDS must be at least 60")
         return self
