@@ -1,3 +1,4 @@
+import json
 import logging
 import subprocess
 import time
@@ -25,15 +26,53 @@ def is_demo_camera(camera_id: str) -> bool:
     return settings.demo_enabled and camera_id == settings.demo_camera_id
 
 
-def _command() -> list[str]:
+def _can_copy_video(video_path: str) -> bool:
+    """Return whether the first video track is WebRTC-safe H.264."""
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v", "error",
+                "-select_streams", "v:0",
+                "-show_entries", "stream=codec_name,has_b_frames",
+                "-of", "json",
+                video_path,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        streams = json.loads(result.stdout).get("streams", [])
+        if not streams:
+            return False
+        video = streams[0]
+        return video.get("codec_name") == "h264" and int(video.get("has_b_frames", 0)) == 0
+    except (OSError, ValueError, json.JSONDecodeError, subprocess.SubprocessError):
+        logger.exception("failed to inspect demo video; transcoding for WebRTC safety")
+        return False
+
+
+def _command(*, copy_codecs: bool | None = None) -> list[str]:
     output_url = (
         f"rtmp://{settings.rtmp_host}:{settings.rtmp_port}/"
         f"{settings.rtmp_app}/{settings.demo_stream_key}"
     )
-    codec_args = ["-c", "copy"] if settings.demo_ffmpeg_copy_codecs else [
+    if copy_codecs is None:
+        copy_codecs = settings.demo_ffmpeg_copy_codecs and _can_copy_video(
+            settings.demo_video_path
+        )
+        if settings.demo_ffmpeg_copy_codecs and not copy_codecs:
+            logger.warning(
+                "demo video is not WebRTC-safe H.264; transcoding with B-frames disabled"
+            )
+
+    codec_args = ["-c", "copy"] if copy_codecs else [
         "-c:v", "libx264",
         "-preset", "veryfast",
         "-tune", "zerolatency",
+        "-profile:v", "baseline",
+        "-bf", "0",
         "-pix_fmt", "yuv420p",
         "-g", "60",
         "-c:a", "aac",
