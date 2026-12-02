@@ -73,3 +73,29 @@ async def test_media_client_rejects_success_false_response(respx_mock):
         )
 
     assert exc_info.value.code == "MEDIA_SERVER_START_FAILED"
+
+
+@pytest.mark.asyncio
+async def test_media_client_sends_stream_key_when_reading_status(respx_mock):
+    client = MediaServerClient()
+    route = respx_mock.get(f"{client.base_url}/streams/camera-01").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {
+                    "status": "RUNNING",
+                    "hls_url": "/live/different-key/index.m3u8",
+                    "running": True,
+                    "playlist_exists": True,
+                    "playlist_ready": True,
+                    "playlist_path": None,
+                },
+            },
+        )
+    )
+
+    response = await client.get_stream_status("camera-01", "different-key")
+
+    assert response.data.status == "RUNNING"
+    assert route.calls.last.request.url.params["stream_key"] == "different-key"

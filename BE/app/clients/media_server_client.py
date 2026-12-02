@@ -94,12 +94,17 @@ class MediaServerClient:
 
         return parsed
 
-    async def get_stream_status(self, camera_id: str) -> MediaStatusResponse:
+    async def get_stream_status(
+        self,
+        camera_id: str,
+        stream_key: str | None = None,
+    ) -> MediaStatusResponse:
         url = f"{self.base_url}/streams/{camera_id}"
+        params = {"stream_key": stream_key} if stream_key else None
 
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(url)
+                response = await client.get(url, params=params)
                 response.raise_for_status()
                 parsed = MediaStatusResponse.model_validate(response.json())
         except httpx.RequestError as e:
