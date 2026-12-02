@@ -30,9 +30,19 @@ def verify_password(plain: str, hashed: str) -> bool:
     return bcrypt.checkpw(_prepare(plain), hashed.encode())
 
 
-def create_access_token(user_id: int, role: str) -> str:
-    expire = datetime.now(UTC) + timedelta(minutes=settings.jwt_expire_minutes)
+def create_access_token(
+    user_id: int,
+    role: str,
+    *,
+    expires_minutes: int | None = None,
+    demo: bool = False,
+) -> str:
+    expire = datetime.now(UTC) + timedelta(
+        minutes=expires_minutes or settings.jwt_expire_minutes
+    )
     payload = {"sub": str(user_id), "role": role, "exp": expire}
+    if demo:
+        payload["demo"] = True
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
@@ -53,6 +63,11 @@ def _get_current_user(
     user = db.get(User, user_id)
     if not user or user.status != "ACTIVE":
         raise AppException(status_code=401, code="UNAUTHORIZED", message="인증이 필요합니다.")
+    is_demo_session = payload.get("demo") is True
+    if is_demo_session and user.email != settings.demo_user_email:
+        raise AppException(status_code=401, code="INVALID_TOKEN", message="유효하지 않은 토큰입니다.")
+    # Request-scoped marker only; this is not a mapped SQLAlchemy column.
+    user.is_demo_session = is_demo_session
     return user
 
 
@@ -61,6 +76,6 @@ def get_current_user(user: User = Depends(_get_current_user)) -> User:
 
 
 def require_admin(user: User = Depends(_get_current_user)) -> User:
-    if user.role != "ADMIN":
+    if user.role != "ADMIN" or getattr(user, "is_demo_session", False):
         raise AppException(status_code=403, code="FORBIDDEN", message="관리자 권한이 필요합니다.")
     return user

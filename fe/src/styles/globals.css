@@ -225,6 +225,14 @@ select.input { cursor: pointer; }
 .auth-logo { margin-bottom: 28px; }
 .form-stack { display: flex; flex-direction: column; gap: 16px; }
 .form-error { padding: 10px 12px; background: var(--danger-soft); border: 1px solid #fecaca; border-radius: 7px; color: var(--danger-ink); font-size: 13px; }
+.demo-entry { background: #111827; border-color: #111827; color: #fff; justify-content: center; }
+.demo-entry:hover { background: #1f2937; border-color: #1f2937; color: #fff; }
+.demo-entry-help { margin: 8px 0 0; color: var(--ink-3); font-size: 11px; text-align: center; }
+.auth-divider { display: flex; align-items: center; gap: 12px; margin: 22px 0; color: var(--ink-4); font-size: 11px; }
+.auth-divider::before, .auth-divider::after { content: ''; height: 1px; background: var(--line); flex: 1; }
+.auth-divider span { white-space: nowrap; }
+.demo-banner { min-height: 40px; padding: 9px 24px; background: #fff7ed; border-bottom: 1px solid #fed7aa; color: #9a3412; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; }
+.demo-banner strong { font-weight: 700; }
 
 /* row / between */
 .row { display: flex; align-items: center; }

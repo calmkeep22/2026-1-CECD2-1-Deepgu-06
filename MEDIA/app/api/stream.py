@@ -9,6 +9,12 @@ from app.services.hls_service import (
     start_hls_stream,
     stop_hls_stream,
 )
+from app.services.demo_publisher_service import (
+    heartbeat_demo_publisher,
+    is_demo_camera,
+    ensure_demo_publisher,
+    stop_demo_publisher,
+)
 
 router = APIRouter(prefix="/streams", tags=["streams"])
 
@@ -21,6 +27,10 @@ class StartStreamRequest(BaseModel):
 @router.post("/{camera_id}/start", response_model=ApiResponse[dict])
 def start_stream(camera_id: str, request: StartStreamRequest):
     try:
+        demo_managed = is_demo_camera(camera_id)
+        if demo_managed and request.stream_key != settings.demo_stream_key:
+            raise ValueError("demo camera stream key does not match DEMO_STREAM_KEY")
+
         input_url = (
             f"rtmp://{settings.rtmp_host}:"
             f"{settings.rtmp_port}/"
@@ -33,6 +43,13 @@ def start_stream(camera_id: str, request: StartStreamRequest):
             input_url=input_url,
             callback_url=request.callback_url,
         )
+
+        if demo_managed:
+            try:
+                ensure_demo_publisher(camera_id)
+            except RuntimeError:
+                stop_hls_stream(camera_id)
+                raise
 
         return ApiResponse(success=True, data=data)
 
@@ -47,6 +64,7 @@ def start_stream(camera_id: str, request: StartStreamRequest):
 @router.post("/{camera_id}/stop", response_model=ApiResponse[dict])
 def stop_stream(camera_id: str):
     try:
+        stop_demo_publisher(camera_id)
         data = stop_hls_stream(camera_id)
         return ApiResponse(success=True, data=data)
 
@@ -80,5 +98,16 @@ def stream_list():
 
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/{camera_id}/heartbeat", response_model=ApiResponse[dict])
+def demo_heartbeat(camera_id: str):
+    if not is_demo_camera(camera_id):
+        raise HTTPException(status_code=404, detail="demo camera not found")
+    try:
+        data = heartbeat_demo_publisher(camera_id)
+        return ApiResponse(success=True, data=data)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

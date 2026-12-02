@@ -32,6 +32,13 @@ class Settings(BaseSettings):
     mediamtx_api_url: str = "http://localhost:9997"
     mediamtx_rtmp_app: str = "live"
 
+    demo_enabled: bool = False
+    demo_camera_id: str = "demo"
+    demo_stream_key: str = "demo"
+    demo_video_path: str = "/app/demo/demo.mp4"
+    demo_idle_timeout_seconds: int = 600
+    demo_ffmpeg_copy_codecs: bool = True
+
     instance_id: str = "media-instance-1"
     callback_secret: str
     cors_origins: list[str] = ["http://localhost:5173"]
@@ -40,6 +47,8 @@ class Settings(BaseSettings):
     def validate_secrets(self):
         if self.app_env.lower() == "production" and not self.callback_secret.strip():
             raise ValueError("CALLBACK_SECRET must not be empty in production")
+        if self.demo_enabled and self.demo_idle_timeout_seconds < 60:
+            raise ValueError("DEMO_IDLE_TIMEOUT_SECONDS must be at least 60")
         return self
 
     class Config:

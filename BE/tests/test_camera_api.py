@@ -24,6 +24,16 @@ def make_camera():
     )
 
 
+def test_camera_stream_key_is_only_included_explicitly():
+    camera = make_camera()
+
+    user_view = camera_api.serialize_camera_detail(camera)
+    admin_view = camera_api.serialize_camera_detail(camera, include_stream_key=True)
+
+    assert "streamKey" not in user_view
+    assert admin_view["streamKey"] == "stream-01"
+
+
 def test_admin_can_create_camera(client, monkeypatch):
     camera = make_camera()
     monkeypatch.setattr(

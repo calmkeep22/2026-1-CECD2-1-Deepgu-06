@@ -68,3 +68,8 @@ export const getStreamStatus = async (cameraId: string): Promise<StreamStatus> =
   const res = await client.get(`/api/cameras/${cameraId}/stream`);
   return res.data.data;
 };
+
+export const heartbeatDemoStream = async () => {
+  const res = await client.post("/api/demo/heartbeat");
+  return res.data.data;
+};

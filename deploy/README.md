@@ -69,3 +69,49 @@ sudo docker compose --env-file deploy/media/.deploy-image -f deploy/media/docker
 The HLS verification returns 404 until an RTMP publisher is active. Publish to
 `rtmp://media.deepgu.cloud/live/<stream-key>` and open WHEP at
 `https://media.deepgu.cloud/live/<stream-key>/whep`.
+
+## Portfolio demo mode
+
+Demo mode issues a 30-minute token for a dedicated `USER` account. It never
+exposes a shared password or an administrator session. The assigned sample
+camera starts an FFmpeg publisher on demand and stops after ten minutes without
+a browser heartbeat.
+
+1. Choose one existing camera and note both its camera ID and stream key.
+2. On the backend host, add the following to `.env.production`:
+
+   ```bash
+   DEMO_ENABLED=true
+   DEMO_USER_EMAIL=demo@deepgu.cloud
+   DEMO_TOKEN_EXPIRE_MINUTES=30
+   DEMO_CAMERA_ID=test1
+   ```
+
+3. Provision the restricted user once inside the backend container:
+
+   ```bash
+   sudo docker compose --env-file deploy/backend/.deploy-image \
+     -f deploy/backend/docker-compose.prod.yml \
+     exec backend python provision_demo.py \
+     --email demo@deepgu.cloud --camera-id test1
+   ```
+
+4. Put a non-sensitive H.264/AAC sample at
+   `/opt/deepgu/deploy/media/demo/demo.mp4` and set the media host environment:
+
+   ```bash
+   DEMO_ENABLED=true
+   DEMO_CAMERA_ID=test1
+   DEMO_STREAM_KEY=<the-camera-stream-key>
+   DEMO_VIDEO_PATH=/app/demo/demo.mp4
+   DEMO_IDLE_TIMEOUT_SECONDS=600
+   DEMO_FFMPEG_COPY_CODECS=true
+   ```
+
+`DEMO_CAMERA_ID` must match on both hosts. `DEMO_STREAM_KEY` must match the
+selected camera's stored stream key. Keep `DEMO_FFMPEG_COPY_CODECS=true` for
+low CPU usage; encode the sample as described in `deploy/media/demo/README.md`.
+
+After both services are ready, set `VITE_DEMO_ENABLED=true` in the Vercel
+Production environment and redeploy the frontend. Until then the public login
+page keeps the demo entry hidden.

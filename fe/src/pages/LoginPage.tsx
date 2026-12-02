@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { login } from "../api/auth";
+import { demoLogin, login } from "../api/auth";
 import { getApiErrorCode, getApiErrorMessage } from "../api/client";
+
+const DEMO_ENABLED = import.meta.env.VITE_DEMO_ENABLED === "true";
 
 const LoginPage = () => {
   const { setToken } = useAuth();
@@ -11,6 +13,7 @@ const LoginPage = () => {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,6 +33,20 @@ const LoginPage = () => {
     }
   };
 
+  const handleDemoLogin = async () => {
+    setError("");
+    setDemoLoading(true);
+    try {
+      const token = await demoLogin();
+      setToken(token);
+      navigate("/stream");
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "체험 화면을 준비하지 못했습니다."));
+    } finally {
+      setDemoLoading(false);
+    }
+  };
+
   return (
     <div className="auth-page">
       <div className="auth-card">
@@ -43,6 +60,23 @@ const LoginPage = () => {
 
         <h1 className="auth-title">로그인</h1>
         <p className="auth-sub">계정 정보를 입력해 주세요</p>
+
+        {DEMO_ENABLED && (
+          <>
+            <button
+              className="btn demo-entry block lg"
+              type="button"
+              onClick={handleDemoLogin}
+              disabled={loading || demoLoading}
+              aria-busy={demoLoading}
+            >
+              <span aria-hidden="true">▶</span>
+              {demoLoading ? "체험 화면 준비 중..." : "포트폴리오 체험하기"}
+            </button>
+            <p className="demo-entry-help">가입 없이 실제 WebRTC 모니터링 화면을 둘러볼 수 있습니다.</p>
+            <div className="auth-divider"><span>또는 계정으로 로그인</span></div>
+          </>
+        )}
 
         <form onSubmit={handleSubmit} className="form-stack">
           <div>

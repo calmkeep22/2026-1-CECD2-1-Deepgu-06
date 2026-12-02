@@ -4,6 +4,7 @@ import { jwtDecode } from "jwt-decode";
 interface AuthUser {
   id: number;
   role: "ADMIN" | "USER";
+  isDemo: boolean;
 }
 
 interface AuthSession {
@@ -22,7 +23,7 @@ const AuthContext = createContext<AuthContextType | null>(null);
 
 const decodeUser = (token: string): AuthUser | null => {
   try {
-    const decoded = jwtDecode<{ sub: string; role: string; exp?: number }>(token);
+    const decoded = jwtDecode<{ sub: string; role: string; exp?: number; demo?: boolean }>(token);
     const id = Number(decoded.sub);
 
     if (!Number.isInteger(id) || !["ADMIN", "USER"].includes(decoded.role)) {
@@ -32,7 +33,7 @@ const decodeUser = (token: string): AuthUser | null => {
       return null;
     }
 
-    return { id, role: decoded.role as AuthUser["role"] };
+    return { id, role: decoded.role as AuthUser["role"], isDemo: decoded.demo === true };
   } catch {
     return null;
   }
