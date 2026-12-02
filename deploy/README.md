@@ -111,3 +111,7 @@ a browser heartbeat.
 `DEMO_CAMERA_ID` must match on both hosts. `DEMO_STREAM_KEY` must match the
 selected camera's stored stream key. Keep `DEMO_FFMPEG_COPY_CODECS=true` for
 low CPU usage; encode the sample as described in `deploy/media/demo/README.md`.
+
+After both services are ready, set `VITE_DEMO_ENABLED=true` in the Vercel
+Production environment and redeploy the frontend. Until then the public login
+page keeps the demo entry hidden.
