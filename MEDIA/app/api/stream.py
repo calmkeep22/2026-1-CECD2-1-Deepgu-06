@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
@@ -77,9 +77,9 @@ def stop_stream(camera_id: str):
 
 
 @router.get("/{camera_id}", response_model=ApiResponse[dict])
-def stream_status(camera_id: str):
+def stream_status(camera_id: str, stream_key: str | None = Query(default=None)):
     try:
-        data = get_stream_status(camera_id)
+        data = get_stream_status(camera_id, stream_key_hint=stream_key)
         return ApiResponse(success=True, data=data)
 
     except ValueError as e:

@@ -150,11 +150,11 @@ def stop_hls_stream(camera_id: str, cleanup_files: bool = False) -> dict:  # noq
     }
 
 
-def get_stream_status(camera_id: str) -> dict:
+def get_stream_status(camera_id: str, stream_key_hint: str | None = None) -> dict:
     with _lock:
         entry = _registry.get(camera_id)
 
-    stream_key = entry["stream_key"] if entry else camera_id
+    stream_key = entry["stream_key"] if entry else (stream_key_hint or camera_id)
     hls_url = entry["hls_url"] if entry else f"/{settings.mediamtx_rtmp_app}/{stream_key}/index.m3u8"
 
     is_active = _check_active(stream_key)

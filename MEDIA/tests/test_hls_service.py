@@ -87,6 +87,24 @@ def test_start_hls_stream_returns_running_for_active_path(monkeypatch):
     assert result["running"] is True
 
 
+def test_status_uses_stream_key_hint_after_registry_loss(monkeypatch):
+    checked = []
+    monkeypatch.setattr(
+        hls_service,
+        "_check_active",
+        lambda stream_key: checked.append(stream_key) or True,
+    )
+
+    status = hls_service.get_stream_status(
+        "camera-id",
+        stream_key_hint="different-stream-key",
+    )
+
+    assert checked == ["different-stream-key"]
+    assert status["status"] == "RUNNING"
+    assert status["hls_url"] == "/live/different-stream-key/index.m3u8"
+
+
 def test_stop_hls_stream_removes_entry_and_sends_callback(monkeypatch):
     callbacks = []
     monkeypatch.setattr(hls_service, "_check_active", lambda _: False)
