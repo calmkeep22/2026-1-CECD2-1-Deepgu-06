@@ -38,6 +38,11 @@ sudo cp /opt/deepgu/deploy/media/.env.production.example \
 Only create the backend env file on the backend host and the media env file on
 the media host. Set file permissions to `600` after editing.
 
+`MEDIA_DOMAIN` is also injected into MediaMTX as its public WebRTC ICE host at
+deployment time. Keep UDP port `8189` open in the media instance security group;
+WHEP can succeed over HTTPS while playback still fails when this UDP path is
+blocked.
+
 ## GitHub Actions variables
 
 Configure these repository variables under Actions:
