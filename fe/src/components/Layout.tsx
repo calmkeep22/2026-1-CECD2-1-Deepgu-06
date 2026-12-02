@@ -92,9 +92,9 @@ const Layout = ({ children, title, subtitle, topbarRight }: Props) => {
           <div className="avatar" style={{ fontSize: 10 }}>{initials}</div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {user?.role === "ADMIN" ? "관리자" : "사용자"} #{user?.id}
+              {user?.isDemo ? "체험 사용자" : user?.role === "ADMIN" ? "관리자" : "사용자"} #{user?.id}
             </div>
-            <div style={{ fontSize: 11, color: "var(--ink-3)" }}>{user?.role}</div>
+            <div style={{ fontSize: 11, color: "var(--ink-3)" }}>{user?.isDemo ? "DEMO" : user?.role}</div>
           </div>
           <button
             className="icon-button logout-button"
@@ -108,6 +108,12 @@ const Layout = ({ children, title, subtitle, topbarRight }: Props) => {
       </aside>
 
       <div className="content">
+        {user?.isDemo && (
+          <div className="demo-banner" role="status">
+            <strong>포트폴리오 체험 모드</strong>
+            <span>할당된 샘플 카메라만 조회할 수 있으며 관리 기능은 제한됩니다.</span>
+          </div>
+        )}
         <header className="topbar">
           <div>
             {subtitle && <div className="topbar-sub">{subtitle}</div>}

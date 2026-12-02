@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import AppException
 from app.models.user import User
@@ -40,6 +41,8 @@ async def start_stream(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if getattr(current_user, "is_demo_session", False) and camera_id != settings.demo_camera_id:
+        raise AppException(status_code=403, code="FORBIDDEN", message="체험 카메라만 사용할 수 있습니다.")
     _check_camera_access(camera_id, current_user, db)
     service = StreamService(db)
     data = await service.start_stream(camera_id)
@@ -56,6 +59,8 @@ async def stop_stream(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if getattr(current_user, "is_demo_session", False):
+        raise AppException(status_code=403, code="FORBIDDEN", message="체험 영상은 자동으로 종료됩니다.")
     _check_camera_access(camera_id, current_user, db)
     service = StreamService(db)
     data = await service.stop_stream(camera_id)

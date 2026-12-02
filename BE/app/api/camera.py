@@ -25,19 +25,21 @@ def serialize_camera_list_item(camera):
     }
 
 
-def serialize_camera_detail(camera):
-    return {
+def serialize_camera_detail(camera, *, include_stream_key: bool = False):
+    data = {
         "id": camera.id,
         "cameraId": camera.camera_id,
         "name": camera.name,
         "location": camera.location,
-        "streamKey": camera.stream_key,
         "description": camera.description,
         "status": camera.status,
         "active": camera.active,
         "createdAt": camera.created_at,
         "updatedAt": camera.updated_at,
     }
+    if include_stream_key:
+        data["streamKey"] = camera.stream_key
+    return data
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -47,7 +49,7 @@ def create_camera(
     _: User = Depends(require_admin),
 ):
     camera = CameraService.create_camera(db, payload)
-    return success_response(data=serialize_camera_detail(camera))
+    return success_response(data=serialize_camera_detail(camera, include_stream_key=True))
 
 
 @router.get("")
@@ -79,7 +81,9 @@ def get_camera(
     if not access_policy.can_access(camera):
         raise AppException(status_code=403, code="ACCESS_DENIED", message="접근 권한이 없습니다.")
 
-    return success_response(data=serialize_camera_detail(camera))
+    return success_response(
+        data=serialize_camera_detail(camera, include_stream_key=current_user.role == "ADMIN")
+    )
 
 
 @router.patch("/{cameraId}")
@@ -94,7 +98,7 @@ def update_camera(
         raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
 
     updated_camera = CameraService.update_camera(db, camera, payload)
-    return success_response(data=serialize_camera_detail(updated_camera))
+    return success_response(data=serialize_camera_detail(updated_camera, include_stream_key=True))
 
 
 @router.delete("/{cameraId}")

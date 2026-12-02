@@ -64,3 +64,44 @@ def test_start_stream_maps_value_error_to_bad_request(client, monkeypatch):
 
     assert response.status_code == 400
     assert response.json()["detail"] == "invalid stream key"
+
+
+def test_demo_start_launches_on_demand_publisher(monkeypatch):
+    launched = []
+    monkeypatch.setattr(stream_api, "is_demo_camera", lambda camera_id: True)
+    monkeypatch.setattr(stream_api.settings, "demo_stream_key", "demo-key")
+    monkeypatch.setattr(stream_api, "ensure_demo_publisher", lambda camera_id: launched.append(camera_id))
+    monkeypatch.setattr(
+        stream_api,
+        "start_hls_stream",
+        lambda **kwargs: {
+            "camera_id": kwargs["camera_id"],
+            "status": "STARTING",
+            "running": False,
+            "hls_url": "/live/demo-key/index.m3u8",
+        },
+    )
+
+    response = stream_api.start_stream(
+        "demo",
+        stream_api.StartStreamRequest(
+            stream_key="demo-key",
+            callback_url="http://backend/callback",
+        ),
+    )
+
+    assert response.data["status"] == "STARTING"
+    assert launched == ["demo"]
+
+
+def test_demo_heartbeat_keeps_publisher_alive(monkeypatch):
+    monkeypatch.setattr(stream_api, "is_demo_camera", lambda camera_id: True)
+    monkeypatch.setattr(
+        stream_api,
+        "heartbeat_demo_publisher",
+        lambda camera_id: {"managed": True, "running": True, "pid": 123},
+    )
+
+    response = stream_api.demo_heartbeat("demo")
+
+    assert response.data["running"] is True

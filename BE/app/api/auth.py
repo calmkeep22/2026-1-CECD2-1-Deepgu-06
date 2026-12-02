@@ -34,3 +34,24 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 
     token = create_access_token(user.id, user.role)
     return success_response(data=TokenResponse(access_token=token))
+
+
+@router.post("/demo")
+def demo_login(db: Session = Depends(get_db)):
+    """Issue a short-lived session for the restricted portfolio account."""
+    from app.core.config import settings
+
+    if not settings.demo_enabled:
+        raise AppException(404, "DEMO_DISABLED", "포트폴리오 체험 모드가 비활성화되어 있습니다.")
+
+    user = db.query(User).filter(User.email == settings.demo_user_email).first()
+    if not user or user.status != "ACTIVE" or user.role != "USER":
+        raise AppException(503, "DEMO_UNAVAILABLE", "체험 계정을 준비하는 중입니다.")
+
+    token = create_access_token(
+        user.id,
+        user.role,
+        expires_minutes=settings.demo_token_expire_minutes,
+        demo=True,
+    )
+    return success_response(data=TokenResponse(access_token=token))

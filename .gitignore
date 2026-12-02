@@ -73,6 +73,10 @@ node_modules/
 fe/dist/
 fe/.env.local
 fe/.npm-cache/
+.venv/
+
+# Portfolio demo footage stays on the media host, not in Git.
+deploy/media/demo/demo.mp4
 
 # mac/windows
 .DS_Store

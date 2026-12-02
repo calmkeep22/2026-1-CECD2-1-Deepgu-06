@@ -1,15 +1,17 @@
 import { useEffect, useState, useCallback } from "react";
 import { getApiErrorMessage } from "../api/client";
-import { getCameras, startStream, stopStream, getStreamStatus } from "../api/camera";
+import { getCameras, startStream, stopStream, getStreamStatus, heartbeatDemoStream } from "../api/camera";
 import type { Camera, StreamStatus } from "../api/camera";
 import LiveVideoPlayer from "../components/LiveVideoPlayer";
 import EventNotification from "../components/EventNotification";
 import Layout from "../components/Layout";
+import { useAuth } from "../context/AuthContext";
 
 const MEDIA_SERVER_URL = import.meta.env.VITE_MEDIA_SERVER_URL || "";
 const WEBRTC_BASE_URL = import.meta.env.VITE_WEBRTC_BASE_URL || "";
 
 const StreamPage = () => {
+  const { user } = useAuth();
   const diagnosticsEnabled = new URLSearchParams(window.location.search).get("diagnostics") === "1";
   const [cameras, setCameras] = useState<Camera[]>([]);
   const [selected, setSelected] = useState<Camera | null>(null);
@@ -18,8 +20,13 @@ const StreamPage = () => {
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    getCameras().then(setCameras).catch(console.error);
-  }, []);
+    getCameras()
+      .then(items => {
+        setCameras(items);
+        if (user?.isDemo && items.length > 0) setSelected(items[0]);
+      })
+      .catch(console.error);
+  }, [user?.isDemo]);
 
   const loadStatus = useCallback(async (camera: Camera) => {
     try {
@@ -29,6 +36,28 @@ const StreamPage = () => {
       setStreamStatus(null);
     }
   }, []);
+
+  useEffect(() => {
+    if (!user?.isDemo || !selected) return;
+    let cancelled = false;
+
+    const keepDemoActive = async () => {
+      try {
+        await startStream(selected.cameraId);
+        await heartbeatDemoStream();
+        if (!cancelled) await loadStatus(selected);
+      } catch (err) {
+        if (!cancelled) console.error("demo stream unavailable", err);
+      }
+    };
+
+    keepDemoActive();
+    const id = window.setInterval(keepDemoActive, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [user?.isDemo, selected, loadStatus]);
 
   useEffect(() => {
     if (!selected) return;
@@ -180,14 +209,15 @@ const StreamPage = () => {
                       </span>
                     )}
                   </div>
-                  <div style={{ display: "flex", gap: 8 }}>
+                  {!user?.isDemo && <div style={{ display: "flex", gap: 8 }}>
                     <button className="btn primary sm" onClick={handleStart} disabled={actionLoading || isRunning}>
                       ▶ 시작
                     </button>
                     <button className="btn sm" onClick={handleStop} disabled={actionLoading || !isRunning}>
                       ⏹ 종료
                     </button>
-                  </div>
+                  </div>}
+                  {user?.isDemo && <span className="chip primary">자동 시연 · 유휴 시 종료</span>}
                 </div>
               </div>
 

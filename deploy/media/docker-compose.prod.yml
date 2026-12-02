@@ -9,6 +9,8 @@ services:
         condition: service_started
     ports:
       - "9000:9000"
+    volumes:
+      - ./demo:/app/demo:ro
     healthcheck:
       test:
         - CMD

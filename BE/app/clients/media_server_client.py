@@ -130,3 +130,16 @@ class MediaServerClient:
             )
 
         return parsed
+
+    async def heartbeat_demo_stream(self, camera_id: str) -> None:
+        url = f"{self.base_url}/streams/{camera_id}/heartbeat"
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                response = await client.post(url)
+                response.raise_for_status()
+        except (httpx.RequestError, httpx.HTTPStatusError) as exc:
+            raise AppException(
+                status_code=502,
+                code="DEMO_STREAM_UNAVAILABLE",
+                message="체험 영상을 준비하지 못했습니다.",
+            ) from exc
