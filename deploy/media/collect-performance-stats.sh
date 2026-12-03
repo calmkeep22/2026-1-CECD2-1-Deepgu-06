@@ -40,3 +40,4 @@ while (( SECONDS < END_AT )); do
 done
 
 echo "Collection complete. Copy the two files together with the browser CSV."
+python3 "$(dirname "$0")/summarize-performance-stats.py" "$OUTPUT_DIR"
