@@ -36,7 +36,10 @@ def test_summarize_mediamtx_metrics(tmp_path):
         'paths_readers{name="live/test1",state="ready",readerType="webrtcSession"} 3\n'
         'webrtc_sessions{path="live/test1",state="read"} 3\n'
         'webrtc_sessions_outbound_bytes{path="live/test1",state="read"} 900\n'
-        'webrtc_sessions_outbound_frames_discarded{path="live/test1",state="read"} 2\n',
+        'webrtc_sessions_outbound_frames_discarded{path="live/test1",state="read"} 2\n'
+        "# snapshot_at 2026-12-03T00:00:02Z\n"
+        'paths_readers{name="live/test1",state="notReady",readerType="webrtcSession"} 0\n'
+        'webrtc_sessions_outbound_bytes{path="live/test1",state="idle"} 0\n',
         encoding="utf-8",
     )
 
