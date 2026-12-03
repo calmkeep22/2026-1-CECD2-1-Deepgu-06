@@ -1,12 +1,23 @@
 # Deepgu — VLM 기반 이상행동 분석 플랫폼
 2026-1 종합설계2 딥지팀 — 영상 이상행동 감지 시스템
 
-=======
-
-
-> **"CCTV 영상에서 이상행동을 실시간으로 감지합니다."**  
-> HLS 스트림 영상을 슬라이딩 윈도우로 분절하고, TSM과 InternVL2-8B(VLM)로  
+> **"CCTV 영상에서 이상행동을 실시간으로 감지합니다."**
+> RTMP로 수집한 영상을 WebRTC로 저지연 전달하고, TSM과 InternVL2-8B(VLM)로
 > 이상행동을 탐지·분류하여 관제 시스템에 제공하는 영상 분석 플랫폼입니다.
+
+[포트폴리오 체험](https://2026-1-cecd-2-1-deepgu-06.vercel.app) · [운영 API 상태](https://api.deepgu.cloud/ready) · [배포 가이드](deploy/README.md) · [성능 측정 가이드](performance/README.md)
+
+체험 버튼은 별도 회원가입이나 관리자 계정 공개 없이 제한된 데모 사용자와 샘플 카메라만 제공한다. 데모 publisher는 요청 시 시작되고 브라우저 heartbeat가 끊기면 자동 종료된다.
+
+## 핵심 기술적 결과
+
+| 문제 | 적용한 해결 | 확인 방법 |
+|------|-------------|-----------|
+| HLS 기반 재생의 약 8초 지연 | WebRTC 우선 재생, 장애 시 HLS fallback | 브라우저 TTFF·RTT·loss·jitter CSV |
+| H.264 B-frame으로 WebRTC 세션 종료 | FFprobe 사전 검사 후 Baseline, `bf=0` 자동 변환 | 미디어 단위 테스트 및 MediaMTX 세션 로그 |
+| DB와 MediaMTX의 스트림 상태 불일치 | online/offline 훅 즉시 반영 + 느린 폴링 보정 | callback·상태 전이 테스트 |
+| 익명 publish/read 허용 | 카메라별 publish 토큰과 사용자별 단기 read 토큰 분리 | 익명 HLS 401, 인증 HLS 200 스모크 테스트 |
+| 수동 배포와 런타임 설정 노출 | GitHub OIDC → ECR → SSM 배포, 비밀값은 EC2에만 저장 | main 배포 워크플로와 운영 `/ready` 검사 |
 
 
 ## 전체 모델 파이프라인
@@ -53,7 +64,11 @@ Supervision : motion proxy gtscore (frame-level annotation 대용)
 |----------|------|
 | `AI/ai_pipeline/` | TSM + VLM 기반 이상행동 탐지 파이프라인 |
 | `PGL-SUM/` | PGL-SUM 비디오 요약 모델 (keyframe selector 백본) |
-| `MEDIA/` | 영상 스트리밍 서버 (FastAPI + FFmpeg, Docker 배포) |
+| `BE/` | 인증·권한·카메라·이벤트·스트림 상태를 담당하는 FastAPI 서버 |
+| `MEDIA/` | MediaMTX 제어, 상태 보정, 데모 publisher를 담당하는 FastAPI 서버 |
+| `fe/` | WebRTC 우선/HLS fallback 관제 UI와 브라우저 성능 진단 |
+| `deploy/` | 백엔드·미디어 2-EC2 Docker 배포 및 운영 스크립트 |
+| `performance/` | Playwright 기반 동시 시청자 성능 벤치마크 |
 
 
 <p>
@@ -72,25 +87,61 @@ Supervision : motion proxy gtscore (frame-level annotation 대용)
 | 기능 | 설명 |
 |------|------|
 | **카메라 관리** | CCTV 카메라 등록·수정·삭제 및 상태 관리 |
-| **스트림 제어** | HLS 스트리밍 시작·중지 및 세션 이력 조회 |
+| **저지연 스트리밍** | WebRTC 우선 재생, 연결 실패 시 HLS 자동 전환 |
+| **미디어 접근 제어** | 카메라별 송출 토큰, 사용자·경로별 단기 시청 토큰 |
+| **스트림 상태 보정** | MediaMTX 훅과 폴링을 결합한 상태 동기화 및 세션 이력 |
 | **이상행동 탐지** | TSM 기반 1차 필터링 → VLM(InternVL2-8B) 정밀 분석 |
-| **결과 제공** | 이상행동 탐지 결과를 JSON으로 반환 |
+| **운영 자동화** | GitHub OIDC 기반 배포와 배포 후 실제 사용자 흐름 검증 |
 
 ---
 
 ## 🏗️ 시스템 아키텍처
 
-<img width="1660" height="1300" alt="시스템 아키텍처 (3)" src="https://github.com/user-attachments/assets/01458d74-9df4-4bc2-95ea-f0f249e73503" />
+```mermaid
+flowchart LR
+    Viewer[관제 사용자] -->|HTTPS| FE[Vercel React]
+    FE -->|로그인 JWT / REST| BE[Backend EC2<br/>Caddy + FastAPI]
+    BE --> DB[(MySQL)]
+    BE -->|사설 IP · idempotent start/stop| MA[Media API]
+
+    Camera[OBS / CCTV] -->|RTMP + path-scoped publish token| MTX[Media EC2<br/>MediaMTX]
+    FE -->|WHEP signaling + read token| MTX
+    MTX -->|WebRTC SRTP / UDP 8189| Viewer
+    MTX -. WebRTC 실패 시 HLS .-> FE
+    MTX -->|HTTP auth action/path/token| MA
+    MTX -->|online/offline hook| MA
+    MA -->|서명된 callback| BE
+
+    GH[GitHub Actions OIDC] --> ECR[AWS ECR]
+    GH -->|SSM Run Command| BE
+    GH -->|SSM Run Command| MTX
+    ECR --> BE
+    ECR --> MTX
+```
+
+### 인증 경계
+
+- 로그인 JWT와 미디어 토큰의 서명 키·용도를 분리한다.
+- read 토큰은 15분 동안 지정된 `live/<stream-key>`의 `read`만 허용한다.
+- publish 토큰은 지정된 카메라 경로의 `publish`만 허용하며 기본 30일 후 만료된다.
+- MediaMTX API·metrics 포트는 Docker/호스트 내부에만 노출한다.
+- DB·JWT·callback 비밀값은 GitHub가 아니라 각 EC2의 `.env.production`에 보관한다.
 
 ### 기술 스택
 
 **Frontend**
-- Vercel 배포
+- React 19, TypeScript, Vite, hls.js
+- WebRTC `getStats()` 진단과 Vercel 배포
 
 **Backend**
 - FastAPI (Python 3.11, port 8000)
-- MySQL (cameras · stream_sessions 테이블)
-- Docker
+- SQLAlchemy, Alembic, MySQL, Redis
+- 카메라 접근 정책, 미디어 토큰 발급, 스트림 상태·세션 관리
+
+**Media**
+- MediaMTX (RTMP ingest, WHEP/WebRTC, HLS fallback)
+- FastAPI media control plane, FFmpeg/FFprobe
+- online/offline hook + 3초 폴링 상태 보정
 
 **AI Pipeline**
 - TSM (Temporal Segment Networks) — 1차 이상행동 스코어링
@@ -100,9 +151,9 @@ Supervision : motion proxy gtscore (frame-level annotation 대용)
 - 대표 프레임 추출: 클립당 4프레임
 
 **Infra**
-- AWS EC2
-- Docker
-- HLS Media Server (포트 9000)
+- AWS EC2 2대(Backend / Media), ECR, SSM, S3
+- Docker Compose, Caddy 자동 TLS, GitHub Actions OIDC
+- UDP 8189 WebRTC ICE, RTMP 1935 ingest
 
 ---
 
@@ -130,6 +181,10 @@ Supervision : motion proxy gtscore (frame-level annotation 대용)
 │   ├── requirements.txt
 │   └── Dockerfile
 │
+├── MEDIA/                    # 미디어 제어 API, FFmpeg 데모 publisher
+├── fe/                       # React 관제 UI, WebRTC/HLS player
+├── deploy/                   # 2-EC2 운영 Compose·배포·측정 스크립트
+├── performance/              # 동시 시청자 Playwright 벤치마크
 └── AI/
     └── ai_pipeline/
         ├── pipeline/
@@ -154,7 +209,7 @@ Supervision : motion proxy gtscore (frame-level annotation 대용)
 - Docker
 - CUDA GPU (AI 파이프라인 VLM 추론용)
 - MySQL 서버
-- HLS Media Server (포트 9000)
+- MediaMTX 및 미디어 API
 
 ### 백엔드
 
@@ -298,6 +353,8 @@ DB_USER=<DB_USER>
 DB_PASSWORD=<DB_PASSWORD>
 
 MEDIA_SERVER_BASE_URL=http://localhost:9000
+MEDIA_TOKEN_SECRET=<BACKEND_AND_MEDIA_SHARED_SECRET>
+MEDIA_RTMP_BASE_URL=rtmp://localhost:1935
 ```
 
 ---
@@ -315,6 +372,9 @@ MEDIA_SERVER_BASE_URL=http://localhost:9000
 | POST | `/api/cameras/{camera_id}/stream/stop` | 스트림 중지 |
 | GET | `/api/cameras/{camera_id}/stream` | 스트림 상태 조회 |
 | GET | `/api/cameras/{camera_id}/stream/sessions` | 세션 이력 (페이지네이션) |
+| POST | `/api/cameras/{camera_id}/media-token` | 사용자 권한 기반 단기 시청 토큰 발급 |
+| POST | `/api/cameras/{camera_id}/publish-token` | 관리자용 카메라 송출 토큰 발급 |
+| POST | `/api/auth/demo` | 제한된 포트폴리오 체험 세션 발급 |
 | GET | `/health` | 생존 확인 |
 | GET | `/ready` | 준비 확인 (DB 연결 체크) |
 
@@ -326,6 +386,27 @@ MEDIA_SERVER_BASE_URL=http://localhost:9000
 - **의존성 주입**: DB 세션은 FastAPI `Depends(get_db)`로 주입
 - **상태 머신**: `CameraStatus` / `StreamSessionStatus` enum으로 상태 전이 제어
 - **보상 트랜잭션**: DB 저장 실패 시 미디어 서버 중지로 상태 불일치 방지
+- **상태 reconciliation**: MediaMTX 훅으로 즉시 반영하고 폴링으로 누락 상태 보정
+- **최소 권한 미디어 토큰**: action·path·만료 시간을 검증해 read와 publish 권한 분리
+- **배포 검증**: 컨테이너 health check 이후 데모 로그인부터 인증 HLS까지 E2E smoke 수행
+
+---
+
+## 📊 성능 및 운영 검증
+
+- 브라우저: TTFF, RTT, bitrate, packet loss, jitter, FPS, dropped frames, freeze, jitter buffer
+- MediaMTX: WebRTC session/readers, outbound bytes, discarded frames
+- EC2: 컨테이너 CPU·메모리·네트워크·프로세스 수
+- 조건: 1·3·5명 동시 시청, 각 3회 반복, p50·p95·최댓값 기록
+
+수동 측정은 [`deploy/media/README.md`](deploy/media/README.md), 자동 반복 실험은 [`performance/README.md`](performance/README.md)를 참고한다. GitHub Actions의 `WebRTC Performance Benchmark`는 브라우저와 미디어 EC2 지표를 같은 run label로 저장한다.
+
+배포 워크플로는 운영 반영 후 다음 경로를 자동 확인한다.
+
+```text
+demo login → assigned camera → stream RUNNING → read token
+→ anonymous HLS 401 → authenticated HLS 200
+```
 
 ---
 

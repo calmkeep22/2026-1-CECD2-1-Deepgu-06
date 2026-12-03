@@ -1,0 +1,11 @@
+{
+  "name": "deepgu-performance-benchmark",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "benchmark": "node run-webrtc-benchmark.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.57.0"
+  }
+}

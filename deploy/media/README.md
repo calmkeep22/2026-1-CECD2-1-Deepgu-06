@@ -26,6 +26,9 @@ sudo ./collect-performance-stats.sh 600 1 ./performance-results/viewers-1-run-1
 
 - `docker-stats-*.csv`: 컨테이너별 CPU, 메모리, 네트워크/블록 I/O, 프로세스 수
 - `mediamtx-metrics-*.prom`: 활성 경로·리더·바이트 카운터 등을 포함한 MediaMTX 지표
+- `server-summary.json`: 컨테이너 CPU·메모리 평균/p95/최대, WebRTC 세션·리더 최댓값, 전송량·폐기 프레임 요약
+
+브라우저 동시 접속 자동화와 GitHub Actions 실행 방법은 [`performance/README.md`](../../performance/README.md)를 참고한다. 수동 워크플로는 1·3·5명 시나리오를 각각 3회 순차 실행하고 결과를 artifact로 보관한다.
 
 ## 4. Glass-to-glass 지연
 

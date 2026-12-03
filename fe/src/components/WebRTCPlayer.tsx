@@ -190,6 +190,7 @@ const WebRTCPlayer = ({
         samplesRef.current = [...samplesRef.current.slice(-3599), sample];
         setLatest(sample);
         setSampleCount(samplesRef.current.length);
+        window.dispatchEvent(new CustomEvent("deepgu:stream-metric", { detail: sample }));
       } catch (error) {
         if (!cancelled) {
           setDiagnosticError(error instanceof Error ? error.message : "통계 수집 실패");
