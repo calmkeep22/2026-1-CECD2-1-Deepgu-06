@@ -22,6 +22,18 @@ npm run benchmark
 
 `WebRTC Performance Benchmark` 워크플로를 수동 실행하면 1명, 3명, 5명 시나리오를 각각 3회 순차 실행한다. 브라우저 CSV·요약과 미디어 EC2의 Docker/MediaMTX 요약을 artifact로 내려받을 수 있다.
 
+`Multi-stream WebRTC Benchmark`는 운영 DB를 변경하지 않고 미디어 컨테이너 안에서 `load-*` 합성 RTMP publisher를 만든다. publisher는 WebRTC-safe H.264 파일을 재인코딩하지 않고 복사하므로 MediaMTX 전달 비용과 FFmpeg 인코딩 비용이 섞이지 않는다. 각 브라우저는 독립된 단기 read 토큰을 사용하고, 테스트 종료 시 publisher를 자동 정리한다.
+
+| 시나리오 | 스트림 | 총 시청자 | 확인 목적 |
+|---|---:|---:|---|
+| `fanout-10` | 1 | 10 | 단일 스트림 fan-out |
+| `cameras-3` | 3 | 3 | 다중 RTMP ingest/path |
+| `cameras-5` | 5 | 5 | 카메라 수 증가 |
+| `combined-3x5` | 3 | 15 | 카메라당 시청자 5명 |
+| `combined-5x5` | 5 | 25 | 복합 부하 |
+
+다중 스트림 워크플로의 기본 조건은 시나리오당 120초·2회다. 최초 연결뿐 아니라 전체 측정 구간의 80% 이상 샘플이 있고 모든 샘플의 연결 상태가 `connected`인 시청자만 안정 연결로 판정한다.
+
 GitHub-hosted runner의 네트워크를 사용하므로 절대적인 지연값보다 시청자 수 증가에 따른 변화와 서버 자원 증가를 비교한다. Glass-to-glass 지연은 별도의 시계 오버레이 촬영으로 측정한다.
 
 ## 해석 원칙
