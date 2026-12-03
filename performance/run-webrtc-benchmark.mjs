@@ -129,7 +129,11 @@ try {
   }
 
   const connectedViewers = connectionResults.filter((result) => result.status === "fulfilled").length;
-  const firstSamples = pages.map(({ viewer }) => allSamples.find((sample) => sample.viewer === viewer)).filter(Boolean);
+  const firstSamples = pages
+    .map(({ viewer }) => allSamples.find(
+      (sample) => sample.viewer === viewer && Number.isFinite(sample.ttffMs),
+    ))
+    .filter(Boolean);
   const summary = {
     runLabel,
     recordedAt: new Date().toISOString(),

@@ -99,11 +99,15 @@ def summarize_prometheus(prom_path: Path) -> dict:
         return [snapshot.get(name, 0) for snapshot in snapshots]
 
     outbound = series("webrtc_sessions_outbound_bytes")
+    outbound_delta = sum(
+        max(0, current - previous)
+        for previous, current in zip(outbound, outbound[1:])
+    )
     return {
         "snapshotCount": len(snapshots),
         "peakReaders": percentile(series("paths_readers"), 1),
         "peakWebrtcSessions": percentile(series("webrtc_sessions"), 1),
-        "outboundBytesDelta": round(max(0, outbound[-1] - outbound[0]), 2) if len(outbound) >= 2 else 0,
+        "outboundBytesDelta": round(outbound_delta, 2),
         "outboundFramesDiscardedMax": percentile(
             series("webrtc_sessions_outbound_frames_discarded"), 1
         ),

@@ -96,7 +96,9 @@ jobs:
               --instance-id "$MEDIA_INSTANCE_ID" \
               --query 'StandardOutputContent' \
               --output text > "$result_dir/server-command-output.txt"
-            tail -n 1 "$result_dir/server-command-output.txt" > "$result_dir/server-summary.json"
+            grep -E '^\{.*\}$' "$result_dir/server-command-output.txt" \
+              | tail -n 1 > "$result_dir/server-summary.json"
+            test -s "$result_dir/server-summary.json"
 
             if [ "$benchmark_status" -ne 0 ] || [ "$collector_wait_status" -ne 0 ]; then
               exit 1
