@@ -52,6 +52,21 @@ def upload_event_thumbnail(
     return key
 
 
+def delete_event_objects(s3_keys: list[str]) -> None:
+    """Delete event media that is no longer referenced by a database row."""
+    keys = [key for key in s3_keys if key]
+    if not keys:
+        return
+    client = _get_client()
+    client.delete_objects(
+        Bucket=settings.s3_bucket_name,
+        Delete={
+            "Objects": [{"Key": key} for key in keys],
+            "Quiet": True,
+        },
+    )
+
+
 def generate_presigned_url(s3_key: str) -> str | None:
     if not s3_key or not settings.s3_bucket_name:
         return None

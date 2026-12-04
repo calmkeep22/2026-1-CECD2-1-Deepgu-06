@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from app.core.exceptions import AppException
 from app.models.event import Event
@@ -44,7 +45,7 @@ def test_create_event_payload_uploads_video_and_thumbnails(db, monkeypatch):
         lambda *args: next(thumbnail_keys),
     )
 
-    event = EventService.create_from_event_payload(
+    result = EventService.create_from_event_payload(
         db,
         payload,
         ai_event_id="ai-event-01",
@@ -52,12 +53,13 @@ def test_create_event_payload_uploads_video_and_thumbnails(db, monkeypatch):
         thumbnail_bytes_list=[b"thumb-1", b"", b"thumb-2"],
     )
 
-    assert event.s3_key == "videos/event.mp4"
-    assert json.loads(event.thumbnail_s3_keys) == ["thumbs/1.jpg", "thumbs/2.jpg"]
-    assert event.ai_event_id == "ai-event-01"
-    db.add.assert_called_once_with(event)
+    assert result.created is True
+    assert result.event.s3_key == "videos/event.mp4"
+    assert json.loads(result.event.thumbnail_s3_keys) == ["thumbs/1.jpg", "thumbs/2.jpg"]
+    assert result.event.ai_event_id == "ai-event-01"
+    db.add.assert_called_once_with(result.event)
     db.commit.assert_called_once()
-    db.refresh.assert_called_once_with(event)
+    db.refresh.assert_called_once_with(result.event)
 
 
 def test_create_event_payload_returns_existing_ai_event_without_upload(db, monkeypatch):
@@ -79,7 +81,7 @@ def test_create_event_payload_returns_existing_ai_event_without_upload(db, monke
         confidence=0.93,
     )
 
-    event = EventService.create_from_event_payload(
+    result = EventService.create_from_event_payload(
         db,
         payload,
         ai_event_id="ai-event-01",
@@ -87,11 +89,108 @@ def test_create_event_payload_returns_existing_ai_event_without_upload(db, monke
         thumbnail_bytes_list=[b"thumb"],
     )
 
-    assert event is existing
+    assert result.event is existing
+    assert result.created is False
     upload_video.assert_not_called()
     upload_thumbnail.assert_not_called()
     db.add.assert_not_called()
     db.commit.assert_not_called()
+
+
+def test_create_event_payload_returns_winner_after_concurrent_insert(db, monkeypatch):
+    camera_query = MagicMock()
+    camera_query.filter.return_value.first.return_value = SimpleNamespace(
+        id=1,
+        camera_id="camera-01",
+    )
+    missing_event_query = MagicMock()
+    missing_event_query.filter.return_value.first.return_value = None
+    winner = Event(
+        id=10,
+        camera_id="camera-01",
+        ai_event_id="ai-event-01",
+        status="UNREVIEWED",
+    )
+    winner_query = MagicMock()
+    winner_query.filter.return_value.first.return_value = winner
+    db.query.side_effect = [camera_query, missing_event_query, winner_query]
+    db.commit.side_effect = IntegrityError("insert", {}, Exception("duplicate"))
+    monkeypatch.setattr(
+        "app.services.event_service.s3_client.upload_event_video",
+        lambda *args: "videos/loser.mp4",
+    )
+    monkeypatch.setattr(
+        "app.services.event_service.s3_client.upload_event_thumbnail",
+        lambda *args: "thumbs/loser.jpg",
+    )
+    delete_objects = MagicMock()
+    monkeypatch.setattr(
+        "app.services.event_service.s3_client.delete_event_objects",
+        delete_objects,
+    )
+    payload = EventCreateRequest(
+        camera_id="camera-01",
+        detected_at=datetime(2026, 1, 1, 12, 0, 0),
+        anomaly_type="fight",
+        confidence=0.93,
+    )
+
+    result = EventService.create_from_event_payload(
+        db,
+        payload,
+        ai_event_id="ai-event-01",
+        video_bytes=b"video",
+        thumbnail_bytes_list=[b"thumb"],
+    )
+
+    assert result.event is winner
+    assert result.created is False
+    db.rollback.assert_called_once()
+    delete_objects.assert_called_once_with(
+        ["videos/loser.mp4", "thumbs/loser.jpg"]
+    )
+
+
+def test_create_event_payload_cleans_video_when_thumbnail_upload_fails(db, monkeypatch):
+    camera_query = MagicMock()
+    camera_query.filter.return_value.first.return_value = SimpleNamespace(
+        id=1,
+        camera_id="camera-01",
+    )
+    missing_event_query = MagicMock()
+    missing_event_query.filter.return_value.first.return_value = None
+    db.query.side_effect = [camera_query, missing_event_query]
+    monkeypatch.setattr(
+        "app.services.event_service.s3_client.upload_event_video",
+        lambda *args: "videos/event.mp4",
+    )
+    monkeypatch.setattr(
+        "app.services.event_service.s3_client.upload_event_thumbnail",
+        MagicMock(side_effect=RuntimeError("thumbnail upload failed")),
+    )
+    delete_objects = MagicMock()
+    monkeypatch.setattr(
+        "app.services.event_service.s3_client.delete_event_objects",
+        delete_objects,
+    )
+    payload = EventCreateRequest(
+        camera_id="camera-01",
+        detected_at=datetime(2026, 1, 1, 12, 0, 0),
+        anomaly_type="fight",
+        confidence=0.93,
+    )
+
+    with pytest.raises(RuntimeError, match="thumbnail upload failed"):
+        EventService.create_from_event_payload(
+            db,
+            payload,
+            ai_event_id="ai-event-01",
+            video_bytes=b"video",
+            thumbnail_bytes_list=[b"thumb"],
+        )
+
+    delete_objects.assert_called_once_with(["videos/event.mp4"])
+    db.add.assert_not_called()
 
 
 def test_create_event_rejects_unknown_camera_before_upload(db, monkeypatch):
