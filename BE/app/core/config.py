@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     s3_bucket_name: str = ""
     s3_presigned_expires: int = 3600
     sse_queue_maxsize: int = 100
+    event_upload_max_bytes: int = 100 * 1024 * 1024
+    thumbnail_upload_max_bytes: int = 10 * 1024 * 1024
 
     @model_validator(mode="after")
     def validate_secrets(self):
@@ -71,6 +73,10 @@ class Settings(BaseSettings):
             raise ValueError("MEDIA_PUBLISH_TOKEN_EXPIRE_DAYS must be at least 1")
         if self.sse_queue_maxsize < 1:
             raise ValueError("SSE_QUEUE_MAXSIZE must be at least 1")
+        if self.event_upload_max_bytes < 1:
+            raise ValueError("EVENT_UPLOAD_MAX_BYTES must be at least 1")
+        if self.thumbnail_upload_max_bytes < 1:
+            raise ValueError("THUMBNAIL_UPLOAD_MAX_BYTES must be at least 1")
         if self.demo_enabled and not self.demo_user_email.strip():
             raise ValueError("DEMO_USER_EMAIL must not be empty when demo mode is enabled")
         return self
