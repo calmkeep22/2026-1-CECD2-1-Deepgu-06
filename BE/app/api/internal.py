@@ -20,6 +20,98 @@ from app.utils.response import success_response
 router = APIRouter(prefix="/internal", tags=["internal"])
 
 
+def _require_ai_event_id(event_data: dict, index: int) -> str:
+    ai_event_id = str(event_data.get("event_id") or "").strip()
+    if not ai_event_id:
+        raise AppException(
+            status_code=400,
+            code="AI_EVENT_ID_REQUIRED",
+            message=f"event[{index}] is missing event_id",
+        )
+    if len(ai_event_id) > 120:
+        raise AppException(
+            status_code=400,
+            code="AI_EVENT_ID_TOO_LONG",
+            message=f"event[{index}] event_id exceeds 120 characters",
+        )
+    return ai_event_id
+
+
+def _parse_event_inputs(payload: dict, form) -> list[dict]:
+    """Validate every event before any database or S3 side effect begins."""
+    parsed_events = []
+    for index, event_data in enumerate(payload.get("events", [])):
+        if not isinstance(event_data, dict):
+            continue
+
+        ai_event_id = _require_ai_event_id(event_data, index)
+        detected_at_raw = event_data.get("started_at") or payload.get("generated_at")
+        if not detected_at_raw:
+            raise AppException(
+                status_code=400,
+                code="INVALID_EVENT",
+                message=f"event[{index}] is missing started_at/generated_at",
+            )
+        try:
+            detected_at = datetime.fromisoformat(str(detected_at_raw))
+        except ValueError:
+            raise AppException(
+                status_code=400,
+                code="INVALID_EVENT",
+                message=f"event[{index}] has invalid started_at",
+            )
+
+        camera_id = (
+            event_data.get("stream_id")
+            or payload.get("stream_id")
+            or form.get("camera_id")
+            or str(payload.get("cctv_id") or "")
+        )
+        if not camera_id:
+            raise AppException(
+                status_code=400,
+                code="INVALID_EVENT",
+                message=f"event[{index}] is missing camera identifier",
+            )
+
+        try:
+            confidence = float(event_data.get("confidence") or 0.0)
+            duration_sec = float(event_data.get("duration_sec") or 0.0) or None
+        except (TypeError, ValueError):
+            raise AppException(
+                status_code=400,
+                code="INVALID_EVENT",
+                message=f"event[{index}] has invalid numeric fields",
+            )
+
+        ended_at = None
+        ended_at_raw = event_data.get("ended_at")
+        if ended_at_raw:
+            try:
+                ended_at = datetime.fromisoformat(str(ended_at_raw))
+            except ValueError:
+                ended_at = None
+
+        parsed_events.append(
+            {
+                "index": index,
+                "event_data": event_data,
+                "ai_event_id": ai_event_id,
+                "camera_id": str(camera_id),
+                "create_payload": EventCreateRequest(
+                    camera_id=str(camera_id),
+                    detected_at=detected_at,
+                    anomaly_type=str(event_data.get("label") or "fight"),
+                    confidence=confidence,
+                    description=event_data.get("description"),
+                ),
+                "ended_at": ended_at,
+                "duration_sec": duration_sec,
+            }
+        )
+    return parsed_events
+
+
 def require_callback_secret(request: Request) -> None:
     expected = settings.callback_secret.strip()
     if not expected:
@@ -114,48 +206,14 @@ async def create_event_payloads(
     if not isinstance(events, list) or not events:
         return success_response({"created": [], "count": 0})
 
+    parsed_events = _parse_event_inputs(payload, form)
     created = []
-    for index, event_data in enumerate(events):
-        if not isinstance(event_data, dict):
-            continue
-
-        detected_at_raw = event_data.get("started_at") or payload.get("generated_at")
-        if not detected_at_raw:
-            raise AppException(
-                status_code=400,
-                code="INVALID_EVENT",
-                message=f"event[{index}] is missing started_at/generated_at",
-            )
-
-        try:
-            detected_at = datetime.fromisoformat(str(detected_at_raw))
-        except ValueError:
-            raise AppException(
-                status_code=400,
-                code="INVALID_EVENT",
-                message=f"event[{index}] has invalid started_at",
-            )
-
-        camera_id = (
-            event_data.get("stream_id")
-            or payload.get("stream_id")
-            or form.get("camera_id")
-            or str(payload.get("cctv_id") or "")
-        )
-        if not camera_id:
-            raise AppException(
-                status_code=400,
-                code="INVALID_EVENT",
-                message=f"event[{index}] is missing camera identifier",
-            )
-
-        create_payload = EventCreateRequest(
-            camera_id=str(camera_id),
-            detected_at=detected_at,
-            anomaly_type=str(event_data.get("label") or "fight"),
-            confidence=float(event_data.get("confidence") or 0.0),
-            description=event_data.get("description"),
-        )
+    for parsed_event in parsed_events:
+        index = parsed_event["index"]
+        event_data = parsed_event["event_data"]
+        ai_event_id = parsed_event["ai_event_id"]
+        camera_id = parsed_event["camera_id"]
+        create_payload = parsed_event["create_payload"]
 
         video_field_name = f"event_{index}_video"
         upload = form.get(video_field_name)
@@ -170,36 +228,33 @@ async def create_event_payloads(
             thumbnail_bytes_list.append(await thumb_upload.read())
             thumb_index += 1
 
-        ended_at_raw = event_data.get("ended_at")
-        ended_at = None
-        if ended_at_raw:
-            try:
-                ended_at = datetime.fromisoformat(str(ended_at_raw))
-            except ValueError:
-                ended_at = None
-
-        created_event = EventService.create_from_event_payload(
+        create_result = EventService.create_from_event_payload(
             db,
             create_payload,
-            ai_event_id=event_data.get("event_id"),
-            ended_at=ended_at,
-            duration_sec=float(event_data.get("duration_sec") or 0.0) or None,
+            ai_event_id=ai_event_id,
+            ended_at=parsed_event["ended_at"],
+            duration_sec=parsed_event["duration_sec"],
             video_bytes=video_bytes,
             thumbnail_bytes_list=thumbnail_bytes_list,
         )
-        t_broadcast = time.time()
-        await broadcast_event(str(camera_id), {
-            "camera_id": str(camera_id),
-            "anomaly_type": str(event_data.get("label") or "fight"),
-            "confidence": float(event_data.get("confidence") or 0.0),
-            "detected_at": detected_at.isoformat(),
-            "_ts": t_broadcast,
-        })
-        print(f"[METRIC] event_payload_received camera={camera_id} confidence={event_data.get('confidence', 0):.3f} ts={t_broadcast:.3f}")
+        if create_result.created:
+            t_broadcast = time.time()
+            await broadcast_event(str(camera_id), {
+                "camera_id": str(camera_id),
+                "anomaly_type": str(event_data.get("label") or "fight"),
+                "confidence": create_payload.confidence,
+                "detected_at": create_payload.detected_at.isoformat(),
+                "_ts": t_broadcast,
+            })
+            print(
+                f"[METRIC] event_payload_received camera={camera_id} "
+                f"confidence={create_payload.confidence:.3f} ts={t_broadcast:.3f}"
+            )
         created.append(
             {
-                "db_event": EventItem.model_validate(created_event).model_dump(),
-                "event_id": event_data.get("event_id"),
+                "db_event": EventItem.model_validate(create_result.event).model_dump(),
+                "event_id": ai_event_id,
+                "was_created": create_result.created,
                 "started_at": event_data.get("started_at"),
                 "ended_at": event_data.get("ended_at"),
                 "duration_sec": event_data.get("duration_sec"),

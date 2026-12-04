@@ -1,4 +1,10 @@
+import json
+from unittest.mock import MagicMock
+
+import pytest
+
 from app.api import internal as internal_api
+from app.core.exceptions import AppException
 
 
 def test_stream_callback_rejects_invalid_secret(client, monkeypatch):
@@ -37,3 +43,46 @@ def test_stream_callback_delegates_valid_payload(client, monkeypatch):
     assert response.json() == {"success": True}
     assert handled[0].camera_id == "camera-01"
     assert handled[0].status == "RUNNING"
+
+
+def test_event_payload_requires_ai_event_id():
+    with pytest.raises(AppException) as exc_info:
+        internal_api._require_ai_event_id(
+            {
+                "started_at": "2026-12-04T12:00:00",
+                "label": "fight",
+                "confidence": 0.95,
+            },
+            index=0,
+        )
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.code == "AI_EVENT_ID_REQUIRED"
+
+
+def test_event_payload_validates_entire_batch_before_creating(client, monkeypatch):
+    monkeypatch.setattr(internal_api.settings, "callback_secret", "expected-secret")
+    create_event = MagicMock()
+    monkeypatch.setattr(
+        internal_api.EventService,
+        "create_from_event_payload",
+        create_event,
+    )
+    payload = {
+        "stream_id": "camera-01",
+        "generated_at": "2026-12-04T12:00:00",
+        "events": [
+            {"event_id": "ai-event-01", "confidence": 0.95},
+            {"confidence": 0.90},
+        ],
+    }
+
+    response = client.post(
+        "/internal/event-payloads",
+        headers={"X-Callback-Secret": "expected-secret"},
+        files={"payload": (None, json.dumps(payload), "application/json")},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "AI_EVENT_ID_REQUIRED"
+    create_event.assert_not_called()

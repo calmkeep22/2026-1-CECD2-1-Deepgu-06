@@ -1,4 +1,6 @@
 import json
+import logging
+from dataclasses import dataclass
 from datetime import datetime, UTC
 
 from sqlalchemy.exc import IntegrityError
@@ -12,8 +14,26 @@ from app.models.event import Event
 from app.schemas.event import EventCreateRequest
 
 
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class EventCreateResult:
+    event: Event
+    created: bool
+
+
 class EventService:
     ALLOWED_STATUSES = {s.value for s in EventStatus}
+
+    @staticmethod
+    def _cleanup_uploaded_objects(s3_keys: list[str]) -> None:
+        if not s3_keys:
+            return
+        try:
+            s3_client.delete_event_objects(s3_keys)
+        except Exception:
+            logger.exception("failed to clean up unreferenced event media")
 
     @staticmethod
     def _require_camera(db: Session, camera_id: str) -> Camera:
@@ -84,27 +104,38 @@ class EventService:
         duration_sec: float | None = None,
         video_bytes: bytes | None = None,
         thumbnail_bytes_list: list[bytes] | None = None,
-    ) -> Event:
+    ) -> EventCreateResult:
         EventService._require_camera(db, payload.camera_id)
 
         existing = EventService._find_ai_event(db, payload.camera_id, ai_event_id)
         if existing is not None:
-            return existing
+            return EventCreateResult(event=existing, created=False)
 
         s3_key = None
-        if video_bytes:
-            s3_key = s3_client.upload_event_video(video_bytes, payload.camera_id, payload.detected_at)
-
         thumbnail_keys = []
-        for image_bytes in thumbnail_bytes_list or []:
-            if not image_bytes:
-                continue
-            thumb_key = s3_client.upload_event_thumbnail(
-                image_bytes,
-                payload.camera_id,
-                payload.detected_at,
-            )
-            thumbnail_keys.append(thumb_key)
+        uploaded_keys = []
+        try:
+            if video_bytes:
+                s3_key = s3_client.upload_event_video(
+                    video_bytes,
+                    payload.camera_id,
+                    payload.detected_at,
+                )
+                uploaded_keys.append(s3_key)
+
+            for image_bytes in thumbnail_bytes_list or []:
+                if not image_bytes:
+                    continue
+                thumb_key = s3_client.upload_event_thumbnail(
+                    image_bytes,
+                    payload.camera_id,
+                    payload.detected_at,
+                )
+                thumbnail_keys.append(thumb_key)
+                uploaded_keys.append(thumb_key)
+        except Exception:
+            EventService._cleanup_uploaded_objects(uploaded_keys)
+            raise
 
         event = Event(
             camera_id=payload.camera_id,
@@ -127,14 +158,16 @@ class EventService:
             db.rollback()
             existing = EventService._find_ai_event(db, payload.camera_id, ai_event_id)
             if existing is not None:
-                return existing
+                EventService._cleanup_uploaded_objects(uploaded_keys)
+                return EventCreateResult(event=existing, created=False)
+            EventService._cleanup_uploaded_objects(uploaded_keys)
             raise AppException(
                 status_code=409,
                 code="EVENT_INTEGRITY_ERROR",
                 message="이벤트 저장 중 무결성 오류가 발생했습니다.",
             ) from exc
         db.refresh(event)
-        return event
+        return EventCreateResult(event=event, created=True)
 
     @staticmethod
     def list_events(
