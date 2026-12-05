@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import client from "../api/client";
 
 interface Notification {
   id: number;
@@ -21,19 +22,60 @@ const EventNotification = ({ cameraId }: Props) => {
     if (!cameraId) return;
 
     const apiBase = import.meta.env.VITE_API_URL || "";
-    const token = localStorage.getItem("token") || "";
-    const es = new EventSource(`${apiBase}/api/events/stream?camera_id=${encodeURIComponent(cameraId)}&token=${encodeURIComponent(token)}`);
+    let eventSource: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryAttempt = 0;
+    let disposed = false;
 
-    es.onmessage = (e) => {
-      const data = JSON.parse(e.data);
-      const note: Notification = { id: ++_id, ...data };
-      setNotifications((prev) => [...prev, note]);
-      setTimeout(() => {
-        setNotifications((prev) => prev.filter((n) => n.id !== note.id));
-      }, DURATION);
+    const scheduleReconnect = () => {
+      if (disposed || retryTimer) return;
+      const delay = Math.min(1000 * 2 ** retryAttempt, 15000);
+      retryAttempt += 1;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        void connect();
+      }, delay);
     };
 
-    return () => es.close();
+    const connect = async () => {
+      try {
+        const response = await client.post("/api/events/stream-ticket", {
+          camera_id: cameraId,
+        });
+        if (disposed) return;
+
+        const ticket = response.data.data.ticket as string;
+        eventSource = new EventSource(
+          `${apiBase}/api/events/stream?ticket=${encodeURIComponent(ticket)}`,
+        );
+        eventSource.onopen = () => {
+          retryAttempt = 0;
+        };
+        eventSource.onmessage = (e) => {
+          const data = JSON.parse(e.data);
+          const note: Notification = { id: ++_id, ...data };
+          setNotifications((prev) => [...prev, note]);
+          setTimeout(() => {
+            setNotifications((prev) => prev.filter((n) => n.id !== note.id));
+          }, DURATION);
+        };
+        eventSource.onerror = () => {
+          eventSource?.close();
+          eventSource = null;
+          scheduleReconnect();
+        };
+      } catch {
+        scheduleReconnect();
+      }
+    };
+
+    void connect();
+
+    return () => {
+      disposed = true;
+      eventSource?.close();
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, [cameraId]);
 
   const dismiss = (id: number) =>
