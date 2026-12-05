@@ -15,6 +15,15 @@ class EventStatusUpdateRequest(BaseModel):
     status: str
 
 
+class SseTicketRequest(BaseModel):
+    camera_id: str
+
+
+class SseTicketResponse(BaseModel):
+    ticket: str
+    expires_in: int
+
+
 class EventItem(BaseModel):
     id: int
     camera_id: str

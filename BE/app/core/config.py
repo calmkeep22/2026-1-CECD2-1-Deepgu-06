@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     sse_queue_maxsize: int = 100
     event_upload_max_bytes: int = 100 * 1024 * 1024
     thumbnail_upload_max_bytes: int = 10 * 1024 * 1024
+    redis_url: str = "redis://redis:6379/0"
+    sse_token_expire_seconds: int = 120
+    sse_connection_max_seconds: int = 300
 
     @model_validator(mode="after")
     def validate_secrets(self):
@@ -77,6 +80,10 @@ class Settings(BaseSettings):
             raise ValueError("EVENT_UPLOAD_MAX_BYTES must be at least 1")
         if self.thumbnail_upload_max_bytes < 1:
             raise ValueError("THUMBNAIL_UPLOAD_MAX_BYTES must be at least 1")
+        if self.sse_token_expire_seconds < 30:
+            raise ValueError("SSE_TOKEN_EXPIRE_SECONDS must be at least 30")
+        if self.sse_connection_max_seconds < 60:
+            raise ValueError("SSE_CONNECTION_MAX_SECONDS must be at least 60")
         if self.demo_enabled and not self.demo_user_email.strip():
             raise ValueError("DEMO_USER_EMAIL must not be empty when demo mode is enabled")
         return self

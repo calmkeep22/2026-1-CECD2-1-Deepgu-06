@@ -32,6 +32,25 @@ for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
   camera_id="$(jq -er '.data[0].cameraId' "$WORK_DIR/cameras.json")"
 
   if ! curl --fail --silent --show-error -X POST -H "$auth_header" \
+    -H 'Content-Type: application/json' \
+    -d "$(jq -cn --arg camera_id "$camera_id" '{camera_id: $camera_id}')" \
+    "$API_URL/api/events/stream-ticket" > "$WORK_DIR/sse-ticket.json"; then
+    echo "Smoke attempt $attempt: SSE ticket unavailable"
+    sleep "$RETRY_SECONDS"
+    continue
+  fi
+  sse_ticket="$(jq -er '.data.ticket' "$WORK_DIR/sse-ticket.json")"
+  sse_url="$API_URL/api/events/stream?ticket=$sse_ticket"
+  first_sse_code="$(curl --silent --output /dev/null --max-time 2 \
+    --write-out '%{http_code}' "$sse_url" || true)"
+  reused_sse_code="$(request_code "$sse_url" || true)"
+  if [ "$first_sse_code" != "200" ] || [ "$reused_sse_code" != "401" ]; then
+    echo "Smoke attempt $attempt: unexpected SSE ticket status first=$first_sse_code reused=$reused_sse_code"
+    sleep "$RETRY_SECONDS"
+    continue
+  fi
+
+  if ! curl --fail --silent --show-error -X POST -H "$auth_header" \
     -H 'Content-Type: application/json' -d '{}' \
     "$API_URL/api/cameras/$camera_id/stream/start" > /dev/null; then
     echo "Smoke attempt $attempt: stream start unavailable"

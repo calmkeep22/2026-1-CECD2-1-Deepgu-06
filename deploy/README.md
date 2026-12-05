@@ -75,6 +75,14 @@ The backend deployment runs `alembic upgrade head` before replacing the
 containers. Both deployment scripts perform an internal health check and fail
 the workflow when the new service is not healthy.
 
+Browser SSE connections never put the login JWT in the EventSource URL. The
+frontend first requests a camera-scoped ticket with its normal Authorization
+header. The backend stores only a hash of that random ticket in Redis, expires
+it after `SSE_TOKEN_EXPIRE_SECONDS`, and atomically consumes it on connection.
+Reusing the same ticket is rejected. SSE connections are periodically closed
+after `SSE_CONNECTION_MAX_SECONDS` so reconnects re-check the user's current
+account and camera permissions with a newly issued ticket.
+
 ## Verify
 
 ```bash

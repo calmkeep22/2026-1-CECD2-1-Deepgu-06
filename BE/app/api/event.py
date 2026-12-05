@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from fastapi import APIRouter, Depends, Query
@@ -5,12 +6,21 @@ from sqlalchemy.orm import Session
 from sse_starlette.sse import EventSourceResponse
 
 from app.clients.s3_client import generate_presigned_url
-from app.core.auth import _decode_token, get_current_user, require_admin
+from app.core.auth import get_current_user, require_admin
 from app.core.broadcaster import subscribe
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import AppException
+from app.core.sse_ticket import consume_sse_ticket, issue_sse_ticket
 from app.models.user import User
-from app.schemas.event import EventDetail, EventItem, EventListResponse, EventStatusUpdateRequest
+from app.schemas.event import (
+    EventDetail,
+    EventItem,
+    EventListResponse,
+    EventStatusUpdateRequest,
+    SseTicketRequest,
+    SseTicketResponse,
+)
 from app.services.camera_access_policy import CameraAccessPolicy
 from app.services.event_service import EventService
 from app.utils.response import success_response
@@ -29,22 +39,40 @@ def _check_camera_access(access_policy: CameraAccessPolicy, camera_id: str) -> N
         raise AppException(status_code=403, code="ACCESS_DENIED", message="접근 권한이 없습니다.")
 
 
+@router.post("/stream-ticket", response_model=dict)
+def create_event_stream_ticket(
+    payload: SseTicketRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _check_camera_access(CameraAccessPolicy(db, current_user), payload.camera_id)
+    ticket = issue_sse_ticket(user_id=current_user.id, camera_id=payload.camera_id)
+    return success_response(
+        SseTicketResponse(
+            ticket=ticket,
+            expires_in=settings.sse_token_expire_seconds,
+        ).model_dump()
+    )
+
+
 @router.get("/stream")
 async def event_stream(
-    camera_id: str = Query(...),
-    token: str = Query(...),
+    ticket: str = Query(...),
     db: Session = Depends(get_db),
 ):
-    payload = _decode_token(token)
-    user_id = int(payload.get("sub", 0))
-    user = db.get(User, user_id)
+    claims = consume_sse_ticket(ticket)
+    user = db.get(User, claims.user_id)
     if not user or user.status != "ACTIVE":
         raise AppException(status_code=401, code="UNAUTHORIZED", message="인증이 필요합니다.")
-    _check_camera_access(CameraAccessPolicy(db, user), camera_id)
+    _check_camera_access(CameraAccessPolicy(db, user), claims.camera_id)
 
     async def generator():
-        async for event in subscribe(camera_id):
-            yield {"data": json.dumps(event, ensure_ascii=False)}
+        try:
+            async with asyncio.timeout(settings.sse_connection_max_seconds):
+                async for event in subscribe(claims.camera_id):
+                    yield {"data": json.dumps(event, ensure_ascii=False)}
+        except TimeoutError:
+            return
     return EventSourceResponse(generator())
 
 
