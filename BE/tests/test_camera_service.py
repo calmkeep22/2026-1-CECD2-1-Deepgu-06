@@ -34,3 +34,13 @@ def test_empty_camera_update_is_rejected(db):
 
     assert exc_info.value.code == "INVALID_REQUEST"
     db.commit.assert_not_called()
+
+
+def test_pending_start_camera_cannot_be_deleted(db):
+    camera = SimpleNamespace(status="STOPPED", desired_status="RUNNING")
+
+    with pytest.raises(AppException) as exc_info:
+        CameraService.delete_camera(db, camera)
+
+    assert exc_info.value.code == "CAMERA_RUNNING_CANNOT_DELETE"
+    db.delete.assert_not_called()

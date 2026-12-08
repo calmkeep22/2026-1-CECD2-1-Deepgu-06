@@ -1,13 +1,20 @@
 import os
+import asyncio
+import sys
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+
 os.environ.setdefault("CALLBACK_SECRET", "test-callback-secret")
 os.environ.setdefault("MEDIAMTX_AUTH_SECRET", "test-mediamtx-auth-secret")
 os.environ.setdefault("MEDIA_TOKEN_SECRET", "test-media-token-secret")
+os.environ.setdefault("APP_ENV", "test")
 
 from app.api.health import router as health_router
 from app.api.internal import router as internal_router

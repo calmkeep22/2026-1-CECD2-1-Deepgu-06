@@ -22,7 +22,6 @@ const EventLogsPage = () => {
   const SIZE = 20;
 
   useEffect(() => {
-    setLoading(true);
     listEvents({
       page,
       size: SIZE,
@@ -74,7 +73,7 @@ const EventLogsPage = () => {
             <input aria-label="이벤트 검색" placeholder="카메라 ID, 이상행동 검색..." value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           <select aria-label="이벤트 상태 필터" className="input" style={{ width: "auto", height: 34, fontSize: 12 }} value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+            onChange={(e) => { setLoading(true); setStatusFilter(e.target.value); setPage(1); }}>
             <option value="ALL">전체 상태</option>
             <option value="UNREVIEWED">미검토</option>
             <option value="REVIEWED">검토 완료</option>
@@ -134,9 +133,9 @@ const EventLogsPage = () => {
 
         {totalPages > 1 && (
           <div style={{ display: "flex", justifyContent: "center", gap: 8, padding: "12px 0" }}>
-            <button className="btn sm" disabled={page === 1} onClick={() => setPage((p) => p - 1)}>이전</button>
+            <button className="btn sm" disabled={page === 1} onClick={() => { setLoading(true); setPage((p) => p - 1); }}>이전</button>
             <span style={{ fontSize: 12, color: "var(--ink-3)", lineHeight: "30px" }}>{page} / {totalPages}</span>
-            <button className="btn sm" disabled={page === totalPages} onClick={() => setPage((p) => p + 1)}>다음</button>
+            <button className="btn sm" disabled={page === totalPages} onClick={() => { setLoading(true); setPage((p) => p + 1); }}>다음</button>
           </div>
         )}
       </div>

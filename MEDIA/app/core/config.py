@@ -1,6 +1,6 @@
 from pathlib import Path
 from pydantic import model_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -8,6 +8,7 @@ STORAGE_DIR = BASE_DIR / "storage"
 
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
     app_name: str = "Media Server"
     app_env: str = "local"
     app_host: str = "0.0.0.0"
@@ -41,6 +42,10 @@ class Settings(BaseSettings):
 
     instance_id: str = "media-instance-1"
     callback_secret: str
+    internal_signature_max_skew_seconds: int = 300
+    stream_monitor_interval_seconds: float = 30.0
+    callback_retry_base_seconds: float = 1.0
+    callback_retry_max_seconds: float = 30.0
     mediamtx_auth_secret: str = ""
     media_token_secret: str = ""
     media_token_algorithm: str = "HS256"
@@ -62,11 +67,17 @@ class Settings(BaseSettings):
                 raise ValueError(f"{', '.join(missing)} must not be empty in production")
         if self.demo_enabled and self.demo_idle_timeout_seconds < 60:
             raise ValueError("DEMO_IDLE_TIMEOUT_SECONDS must be at least 60")
+        if self.stream_monitor_interval_seconds < 1:
+            raise ValueError("STREAM_MONITOR_INTERVAL_SECONDS must be at least 1")
+        if self.callback_retry_base_seconds <= 0:
+            raise ValueError("CALLBACK_RETRY_BASE_SECONDS must be greater than 0")
+        if self.callback_retry_max_seconds < self.callback_retry_base_seconds:
+            raise ValueError(
+                "CALLBACK_RETRY_MAX_SECONDS must be greater than or equal to "
+                "CALLBACK_RETRY_BASE_SECONDS"
+            )
+        if self.internal_signature_max_skew_seconds < 30:
+            raise ValueError("INTERNAL_SIGNATURE_MAX_SKEW_SECONDS must be at least 30")
         return self
-
-    class Config:
-        env_file = ".env"
-        extra = "ignore"
-
 
 settings = Settings()

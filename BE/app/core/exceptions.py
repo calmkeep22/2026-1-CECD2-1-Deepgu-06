@@ -20,15 +20,36 @@ HTTP_ERROR_CODES = {
 
 def add_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppException)
-    async def app_exception_handler(_: Request, exc: AppException):
+    async def app_exception_handler(request: Request, exc: AppException):
+        message = exc.message
+        if exc.status_code >= 500:
+            logger.error(
+                "Service error: %s %s code=%s detail=%s",
+                request.method,
+                request.url.path,
+                exc.code,
+                exc.message,
+            )
+            message = "서비스 요청을 처리하지 못했습니다. 잠시 후 다시 시도해주세요."
         return JSONResponse(
             status_code=exc.status_code,
-            content=error_response(exc.code, exc.message),
+            content=error_response(exc.code, message),
         )
 
     @app.exception_handler(StarletteHTTPException)
-    async def http_exception_handler(_: Request, exc: StarletteHTTPException):
-        code, message = HTTP_ERROR_CODES.get(exc.status_code, ("HTTP_ERROR", str(exc.detail)))
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+        if exc.status_code >= 500:
+            logger.error(
+                "HTTP error: %s %s status=%s detail=%s",
+                request.method,
+                request.url.path,
+                exc.status_code,
+                exc.detail,
+            )
+            code = "HTTP_ERROR"
+            message = "서비스 요청을 처리하지 못했습니다. 잠시 후 다시 시도해주세요."
+        else:
+            code, message = HTTP_ERROR_CODES.get(exc.status_code, ("HTTP_ERROR", str(exc.detail)))
         return JSONResponse(
             status_code=exc.status_code,
             content=error_response(code, message),

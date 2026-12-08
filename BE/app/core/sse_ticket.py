@@ -13,7 +13,12 @@ from app.core.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 _KEY_PREFIX = "deepgu:sse-ticket:"
-_redis = Redis.from_url(settings.redis_url, decode_responses=True)
+_redis = Redis.from_url(
+    settings.redis_url,
+    decode_responses=True,
+    socket_connect_timeout=1,
+    socket_timeout=1,
+)
 
 
 @dataclass(frozen=True)

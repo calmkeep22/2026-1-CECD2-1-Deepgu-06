@@ -88,7 +88,7 @@ def test_event_payload_validates_all_uploads_before_creating(client, monkeypatch
         headers={"X-Callback-Secret": "expected-secret"},
         files=[
             ("payload", (None, json.dumps(payload), "application/json")),
-            ("event_0_video", ("first.mp4", b"\x00\x00\x00\x18ftypisomvideo", "video/mp4")),
+            ("event_0_video", ("first.mp4", b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2", "video/mp4")),
             ("event_1_video", ("second.mp4", b"not-an-mp4", "video/mp4")),
         ],
     )

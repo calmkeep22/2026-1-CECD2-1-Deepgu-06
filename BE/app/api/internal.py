@@ -1,4 +1,3 @@
-import secrets
 import time
 from datetime import datetime
 
@@ -10,6 +9,7 @@ from app.core.broadcaster import broadcast as broadcast_event
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import AppException
+from app.core.internal_auth import verify_internal_request
 from app.schemas.event import EventCreateRequest, EventItem
 from app.schemas.stream import StreamCallbackRequest
 from app.services.event_service import EventService
@@ -21,18 +21,8 @@ from app.utils.response import success_response
 router = APIRouter(prefix="/internal", tags=["internal"])
 
 
-def require_callback_secret(request: Request) -> None:
-    expected = settings.callback_secret.strip()
-    if not expected:
-        raise AppException(
-            status_code=503,
-            code="CALLBACK_SECRET_NOT_CONFIGURED",
-            message="internal callback authentication is not configured",
-        )
-
-    received = request.headers.get("X-Callback-Secret", "")
-    if not secrets.compare_digest(received, expected):
-        raise AppException(status_code=401, code="UNAUTHORIZED", message="invalid callback secret")
+async def require_callback_secret(request: Request) -> None:
+    await verify_internal_request(request)
 
 
 @router.post("/streams/callback")

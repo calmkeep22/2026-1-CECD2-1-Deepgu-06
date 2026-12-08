@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/authContextValue";
 import { demoLogin, login } from "../api/auth";
 import { getApiErrorCode, getApiErrorMessage } from "../api/client";
 
@@ -23,7 +23,7 @@ const LoginPage = () => {
       const token = await login({ email, password });
       setToken(token);
       navigate("/stream");
-    } catch (err: any) {
+    } catch (err: unknown) {
       const code = getApiErrorCode(err);
       if (code === "PENDING_APPROVAL") setError("관리자 승인 대기 중입니다.");
       else if (code === "INVALID_CREDENTIALS") setError("이메일 또는 비밀번호가 올바르지 않습니다.");

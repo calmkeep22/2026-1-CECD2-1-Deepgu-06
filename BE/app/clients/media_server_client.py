@@ -2,6 +2,7 @@ import httpx
 
 from app.core.config import settings
 from app.core.exceptions import AppException
+from app.core.request_signing import sign_request
 from app.schemas.stream import (
     MediaStartRequest,
     MediaStartResponse,
@@ -21,11 +22,19 @@ class MediaServerClient:
         body = {
             "stream_key": payload.stream_key,
             "callback_url": payload.callback_url,
+            "operation_id": payload.operation_id,
+            "operation_version": payload.operation_version,
         }
 
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.post(url, json=body)
+                encoded, headers = sign_request(
+                    secret=settings.callback_secret,
+                    method="POST",
+                    url=url,
+                    payload=body,
+                )
+                response = await client.post(url, content=encoded, headers=headers)
                 response.raise_for_status()
                 parsed = MediaStartResponse.model_validate(response.json())
         except httpx.RequestError as e:
@@ -62,7 +71,16 @@ class MediaServerClient:
 
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.post(url)
+                body, headers = sign_request(
+                    secret=settings.callback_secret,
+                    method="POST",
+                    url=url,
+                    payload={
+                        "operation_id": payload.operation_id,
+                        "operation_version": payload.operation_version,
+                    },
+                )
+                response = await client.post(url, content=body, headers=headers)
                 response.raise_for_status()
                 parsed = MediaStopResponse.model_validate(response.json())
         except httpx.RequestError as e:
@@ -104,7 +122,12 @@ class MediaServerClient:
 
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(url, params=params)
+                _, headers = sign_request(
+                    secret=settings.callback_secret,
+                    method="GET",
+                    url=url,
+                )
+                response = await client.get(url, params=params, headers=headers)
                 response.raise_for_status()
                 parsed = MediaStatusResponse.model_validate(response.json())
         except httpx.RequestError as e:
@@ -140,7 +163,12 @@ class MediaServerClient:
         url = f"{self.base_url}/streams/{camera_id}/heartbeat"
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.post(url)
+                body, headers = sign_request(
+                    secret=settings.callback_secret,
+                    method="POST",
+                    url=url,
+                )
+                response = await client.post(url, content=body, headers=headers)
                 response.raise_for_status()
         except (httpx.RequestError, httpx.HTTPStatusError) as exc:
             raise AppException(

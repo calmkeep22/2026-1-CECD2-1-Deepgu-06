@@ -86,11 +86,16 @@ class EventService:
             db.commit()
         except IntegrityError as exc:
             db.rollback()
+            EventService._cleanup_uploaded_objects([s3_key] if s3_key else [])
             raise AppException(
                 status_code=409,
                 code="EVENT_INTEGRITY_ERROR",
                 message="이벤트 저장 중 무결성 오류가 발생했습니다.",
             ) from exc
+        except Exception:
+            db.rollback()
+            EventService._cleanup_uploaded_objects([s3_key] if s3_key else [])
+            raise
         db.refresh(event)
         return event
 
@@ -166,6 +171,10 @@ class EventService:
                 code="EVENT_INTEGRITY_ERROR",
                 message="이벤트 저장 중 무결성 오류가 발생했습니다.",
             ) from exc
+        except Exception:
+            db.rollback()
+            EventService._cleanup_uploaded_objects(uploaded_keys)
+            raise
         db.refresh(event)
         return EventCreateResult(event=event, created=True)
 

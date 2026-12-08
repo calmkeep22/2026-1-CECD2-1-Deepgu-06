@@ -21,6 +21,15 @@ export const demoLogin = async (): Promise<string> => {
   return res.data.data.access_token;
 };
 
+export const refreshSession = async (): Promise<string> => {
+  const res = await client.post("/api/auth/refresh");
+  return res.data.data.access_token;
+};
+
+export const logoutSession = async (): Promise<void> => {
+  await client.post("/api/auth/logout");
+};
+
 export const register = async (data: RegisterRequest) => {
   const res = await client.post("/api/auth/register", data);
   return res.data.data;

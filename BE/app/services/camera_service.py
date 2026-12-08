@@ -118,7 +118,7 @@ class CameraService:
             camera.location = update_fields["location"]
 
         if "streamKey" in update_fields:
-            if camera.status == "RUNNING":
+            if camera.status in {"STARTING", "RUNNING"} or camera.desired_status == "RUNNING":
                 raise AppException(
                     status_code=409,
                     code="CANNOT_UPDATE_STREAM_KEY_WHILE_RUNNING",
@@ -145,7 +145,7 @@ class CameraService:
 
     @staticmethod
     def delete_camera(db: Session, camera: Camera) -> None:
-        if camera.status == "RUNNING":
+        if camera.status in {"STARTING", "RUNNING"} or camera.desired_status == "RUNNING":
             raise AppException(
                 status_code=409,
                 code="CAMERA_RUNNING_CANNOT_DELETE",

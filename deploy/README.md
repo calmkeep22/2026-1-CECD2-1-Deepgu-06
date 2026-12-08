@@ -14,11 +14,17 @@ cp deploy/backend/.env.production.example deploy/backend/.env.production
 cp deploy/media/.env.production.example deploy/media/.env.production
 ```
 
-The backend and media hosts must use the same `CALLBACK_SECRET` and
+The backend, media host, and AI worker must use the same `CALLBACK_SECRET`; the
+backend and media hosts must also use the same
 `MEDIA_TOKEN_SECRET`. The media token secret is separate from the login
 `JWT_SECRET_KEY`; it signs short-lived, path-scoped playback tokens only. Keep
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` empty on the backend host and
 attach an EC2 IAM role that grants access only to the production S3 bucket.
+
+Set `MEDIA_API_BIND_ADDRESS` on the media host to that EC2 instance's private
+IPv4 address. Port 9000 must allow inbound traffic only from the backend EC2
+security group. Do not use `0.0.0.0` or the public IPv4 address. The backend's
+`MEDIA_SERVER_BASE_URL` must use the same private address.
 
 Generate the runtime media secrets before the first authenticated deployment:
 
@@ -83,12 +89,37 @@ Reusing the same ticket is rejected. SSE connections are periodically closed
 after `SSE_CONNECTION_MAX_SECONDS` so reconnects re-check the user's current
 account and camera permissions with a newly issued ticket.
 
+Delivered events are retained in a bounded Redis Stream. The browser stores
+the last SSE event ID for each camera and supplies it on reconnect, allowing
+the backend to replay the missing range instead of silently dropping it.
+
+Stream start/stop endpoints commit the camera's desired state and a versioned
+outbox command in one database transaction. Any backend instance may claim a
+due command with `FOR UPDATE SKIP LOCKED`; failed commands use exponential
+backoff and move to `DEAD` after the configured retry limit. A stale callback
+or delayed start command cannot override a newer stop because operation
+versions are checked at every boundary. Administrators can inspect counts and
+the oldest pending command at `GET /api/ops/summary`.
+All backend replicas may run the reconciliation loop; a MySQL advisory lock
+elects only one replica for each cycle, so replicas do not multiply Media API
+polls or issue competing recovery commands.
+
+Backend↔Media and AI/Media→Backend control requests use HMAC signatures over
+the timestamp, nonce, method, path and exact body hash. Redis rejects reused
+nonces at the backend. Rotate `CALLBACK_SECRET` on the backend, media host, and
+AI worker together during a maintenance window; mixed values make internal
+requests fail closed.
+
+After pulling a version with these schema changes, run `alembic upgrade head`
+before starting the new backend. This creates the outbox and audit tables and
+adds camera operation versions and user token versions.
+
 ## Verify
 
 ```bash
 curl https://api.deepgu.cloud/ready
 sudo docker compose --env-file deploy/backend/.deploy-image -f deploy/backend/docker-compose.prod.yml ps
-sudo docker compose --env-file deploy/media/.deploy-image -f deploy/media/docker-compose.prod.yml ps
+sudo docker compose --env-file deploy/media/.env.production --env-file deploy/media/.deploy-image -f deploy/media/docker-compose.prod.yml ps
 ```
 
 HLS and WHEP require the short-lived bearer token returned by

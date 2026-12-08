@@ -1,6 +1,8 @@
 import os
 import requests
 
+from internal_auth import sign_prepared_request
+
 BE_BASE_URL = os.getenv("BE_BASE_URL", "").rstrip("/")
 CALLBACK_SECRET = os.getenv("CALLBACK_SECRET", "").strip()
 
@@ -11,8 +13,6 @@ def post_event(camera_id, detected_at, anomaly_type, confidence,
         raise RuntimeError("BE_BASE_URL is not configured")
     if not CALLBACK_SECRET:
         raise RuntimeError("CALLBACK_SECRET is not configured")
-
-    headers = {"X-Callback-Secret": CALLBACK_SECRET}
 
     data = {
         "camera_id": camera_id,
@@ -29,13 +29,16 @@ def post_event(camera_id, detected_at, anomaly_type, confidence,
         files["video"] = ("clip.mp4", f, "video/mp4")
 
     try:
-        resp = requests.post(
+        request = requests.Request(
+            "POST",
             f"{BE_BASE_URL}/internal/events",
             data=data,
             files=files if files else None,
-            headers=headers,
-            timeout=60,
         )
+        prepared = request.prepare()
+        sign_prepared_request(prepared, CALLBACK_SECRET)
+        with requests.Session() as session:
+            resp = session.send(prepared, timeout=60)
         resp.raise_for_status()
         return resp.json()
     finally:

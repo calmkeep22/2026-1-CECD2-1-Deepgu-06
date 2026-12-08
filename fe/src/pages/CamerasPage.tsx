@@ -4,7 +4,7 @@ import { getApiErrorMessage } from "../api/client";
 import { getCameras, deleteCamera, issueCameraPublishToken } from "../api/camera";
 import type { Camera } from "../api/camera";
 import Layout from "../components/Layout";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/authContextValue";
 
 const statusColors: Record<string, string> = {
   RUNNING: "ok", STARTING: "primary", STOPPED: "", FAILED: "danger",
@@ -37,14 +37,19 @@ const CamerasPage = () => {
       } catch {
         window.prompt("아래 카메라 전용 송출 URL을 복사하세요.", credentials.publishUrl);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       alert(getApiErrorMessage(err, "송출 URL 발급 실패"));
     } finally {
       setIssuing(null);
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    getCameras()
+      .then(setCameras)
+      .catch(console.error)
+      .finally(() => setLoading(false));
+  }, []);
 
   const handleDelete = async (cam: Camera) => {
     if (!confirm(`"${cam.name}" 카메라를 삭제하시겠습니까?`)) return;
@@ -52,7 +57,7 @@ const CamerasPage = () => {
     try {
       await deleteCamera(cam.cameraId);
       load();
-    } catch (err: any) {
+    } catch (err: unknown) {
       alert(getApiErrorMessage(err, "삭제 실패"));
     } finally {
       setDeleting(null);

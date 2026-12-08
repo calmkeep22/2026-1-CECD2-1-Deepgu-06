@@ -4,6 +4,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.core.exceptions import AppException
+from app.schemas.user import RegisterRequest
+from app.services import user_service as user_service_module
 from app.services.user_service import UserService
 
 
@@ -50,3 +52,23 @@ def test_assign_camera_rejects_duplicate_assignment(db):
     assert exc_info.value.code == "ALREADY_ASSIGNED"
     db.add.assert_not_called()
     db.commit.assert_not_called()
+
+
+def test_register_returns_generic_duplicate_result_after_hashing(db, monkeypatch):
+    existing = SimpleNamespace(id=10, email="existing@example.com")
+    db.query.return_value.filter.return_value.first.return_value = existing
+    hashed = MagicMock(return_value="discarded-hash")
+    monkeypatch.setattr(user_service_module, "hash_password", hashed)
+    service = UserService(db)
+
+    result = service.register(
+        RegisterRequest(
+            email="Existing@example.com",
+            password="long-enough-password",
+            name="Existing",
+        )
+    )
+
+    assert result is None
+    hashed.assert_called_once_with("long-enough-password")
+    db.add.assert_not_called()

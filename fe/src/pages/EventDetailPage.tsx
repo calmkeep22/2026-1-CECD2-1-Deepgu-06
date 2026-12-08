@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { getEvent, updateEventStatus, type EventDetail } from "../api/event";
 import Layout from "../components/Layout";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/authContextValue";
 
 const statusLabel: Record<string, string> = {
   UNREVIEWED: "미검토", REVIEWED: "검토 완료", FALSE_POSITIVE: "오탐",
@@ -21,7 +21,6 @@ const EventDetailPage = () => {
 
   useEffect(() => {
     if (!id) return;
-    setLoading(true);
     getEvent(Number(id))
       .then(setEv)
       .catch(() => setEv(null))
