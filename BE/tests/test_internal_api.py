@@ -7,6 +7,7 @@ from app.api import internal as internal_api
 
 
 def test_ai_stream_token_issues_short_lived_camera_token(client, db, monkeypatch):
+    monkeypatch.setattr(internal_api.settings, "callback_secret", "test-callback-secret")
     camera = SimpleNamespace(camera_id="camera-01", stream_key="stream-01", active=True)
     db.query.return_value.filter.return_value.first.return_value = camera
     expires_at = datetime.now(UTC) + timedelta(minutes=15)
@@ -28,7 +29,8 @@ def test_ai_stream_token_issues_short_lived_camera_token(client, db, monkeypatch
     assert response.json()["data"]["path"] == "live/stream-01"
 
 
-def test_ai_stream_token_rejects_unknown_camera(client, db):
+def test_ai_stream_token_rejects_unknown_camera(client, db, monkeypatch):
+    monkeypatch.setattr(internal_api.settings, "callback_secret", "test-callback-secret")
     db.query.return_value.filter.return_value.first.return_value = None
 
     response = client.post(
