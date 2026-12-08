@@ -110,14 +110,13 @@ nonces at the backend. Rotate `CALLBACK_SECRET` on the backend, media host, and
 AI worker together during a maintenance window; mixed values make internal
 requests fail closed.
 
-## CPU motion + Bedrock AI worker
+## CPU motion AI worker with optional Bedrock
 
 The optional AI worker runs as a resource-limited container on the backend EC2
-host. It keeps only resized 320x180 frames in memory, uses frame-difference
-motion as the CPU gate, and calls Qwen3 VL in Bedrock only for candidate
-events. The default safeguards cap the worker at 60 logical Bedrock calls per
-hour and automatically spread that allowance to no more than one logical call
-per minute. A larger configured minimum interval is also honored.
+host. It keeps only resized 320x180 frames in memory and uses frame-difference
+motion to create events. Bedrock is disabled by default, so the normal worker
+path has no model-call charge and needs no Bedrock IAM permission. Qwen3 VL can
+still be enabled later as an optional second-stage refiner.
 
 Add these values to `deploy/backend/.env.production` before the first AI
 deployment:
@@ -133,18 +132,20 @@ AI_CAPTURE_WIDTH=320
 AI_CAPTURE_HEIGHT=180
 MOTION_START_SCORE=0.40
 MOTION_END_SCORE=0.36
+BEDROCK_ENABLED=false
 BEDROCK_MODEL_ID=qwen.qwen3-vl-235b-a22b
 BEDROCK_REGION=us-east-1
 BEDROCK_MAX_CALLS_PER_HOUR=60
 BEDROCK_MIN_CALL_INTERVAL_SECONDS=5
-SLOWFAST_CANDIDATE=motion-bedrock-v1
+SLOWFAST_CANDIDATE=motion-cpu-v1
 ```
 
 The worker never stores a long-lived MediaMTX read token. On every RTMP
 reconnection it sends an HMAC-signed request to the backend, receives a fresh
 camera-scoped 15-minute token, and omits the token from its logs.
 
-The backend EC2 instance role needs `bedrock:InvokeModel` for:
+Only when `BEDROCK_ENABLED=true`, the backend EC2 instance role needs
+`bedrock:InvokeModel` for:
 
 ```text
 arn:aws:bedrock:us-east-1::foundation-model/qwen.qwen3-vl-235b-a22b

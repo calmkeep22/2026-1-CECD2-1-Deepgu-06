@@ -45,7 +45,8 @@ thresholds:
     score_threshold: 0.40
 
 vlm:
-  enabled: true
+  # CPU-only by default. Set BEDROCK_ENABLED=true to opt in to paid VLM calls.
+  enabled: false
   level: event
   prompt_mode: v3
   provider: bedrock

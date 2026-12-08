@@ -31,13 +31,14 @@ class FakeBedrockClient:
 
 
 class MotionWorkerTests(unittest.TestCase):
-    def test_production_config_uses_motion_gate_and_bedrock(self):
+    def test_production_config_defaults_to_cpu_motion_only(self):
         config_path = SLOWFAST_ROOT / "configs" / "production_motion_bedrock.yaml"
         config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
 
         self.assertIsNone(config["fast_model"]["checkpoint_path"])
         self.assertEqual(config["fast_model"]["fallback_mode"], "heuristic")
         self.assertEqual(config["fast_model"]["device"], "cpu")
+        self.assertFalse(config["vlm"]["enabled"])
         self.assertEqual(config["vlm"]["provider"], "bedrock")
 
     def test_motion_gate_scores_static_and_changed_frames(self):
@@ -85,6 +86,7 @@ class MotionWorkerTests(unittest.TestCase):
             "AI_OUTPUT_ROOT": "/tmp/deepgu-ai-test",
             "MOTION_START_SCORE": "0.25",
             "MOTION_END_SCORE": "0.20",
+            "BEDROCK_ENABLED": "true",
             "BEDROCK_MODEL_ID": "override-model",
             "BEDROCK_REGION": "ap-northeast-1",
             "BEDROCK_MAX_CALLS_PER_HOUR": "12",
@@ -96,6 +98,7 @@ class MotionWorkerTests(unittest.TestCase):
         self.assertEqual(config["project"]["output_root"], "/tmp/deepgu-ai-test")
         self.assertEqual(config["thresholds"]["start_score"], 0.25)
         self.assertEqual(config["thresholds"]["end_score"], 0.20)
+        self.assertTrue(config["vlm"]["enabled"])
         self.assertEqual(config["vlm"]["model_id"], "override-model")
         self.assertEqual(config["vlm"]["region"], "ap-northeast-1")
         self.assertEqual(config["vlm"]["max_calls_per_hour"], 12)

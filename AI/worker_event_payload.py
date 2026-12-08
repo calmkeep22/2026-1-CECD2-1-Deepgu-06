@@ -28,6 +28,7 @@ Environment variables:
     AI_OUTPUT_ROOT      local run artifact directory
     MOTION_START_SCORE  motion gate event start threshold
     MOTION_END_SCORE    motion gate event end threshold
+    BEDROCK_ENABLED     optional paid VLM refinement (default: false)
     BEDROCK_MODEL_ID    Bedrock vision model ID
     BEDROCK_REGION      Bedrock runtime region
 """
@@ -72,7 +73,7 @@ SLOWFAST_CONFIG = os.getenv(
     "SLOWFAST_CONFIG",
     str(SLOWFAST_ROOT / "configs" / "production_motion_bedrock.yaml"),
 )
-SLOWFAST_CANDIDATE = os.getenv("SLOWFAST_CANDIDATE", "motion-bedrock-v1")
+SLOWFAST_CANDIDATE = os.getenv("SLOWFAST_CANDIDATE", "motion-cpu-v1")
 
 # [수정] 스트리밍 환경에서 싸움 구간이 버퍼에 온전히 담기도록 버퍼 확대
 BUFFER_SEC = float(os.getenv("STREAM_BUFFER_SEC", "12.0"))
@@ -150,6 +151,15 @@ def _load_runtime_config(cctv_id: Optional[int], stream_id: Optional[str]):
     end_score = os.getenv("MOTION_END_SCORE", "").strip()
     if end_score:
         config.setdefault("thresholds", {})["end_score"] = float(end_score)
+
+    bedrock_enabled = os.getenv("BEDROCK_ENABLED", "").strip()
+    if bedrock_enabled:
+        config.setdefault("vlm", {})["enabled"] = bedrock_enabled.lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
 
     bedrock_model_id = os.getenv("BEDROCK_MODEL_ID", "").strip()
     if bedrock_model_id:
