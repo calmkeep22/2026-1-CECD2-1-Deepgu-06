@@ -40,21 +40,9 @@ def upgrade() -> None:
     op.create_index("ix_audit_logs_action", "audit_logs", ["action"])
     op.create_index("ix_audit_logs_request_id", "audit_logs", ["request_id"])
     op.create_index("ix_audit_logs_created_at", "audit_logs", ["created_at"])
-    op.execute(
-        "CREATE TRIGGER trg_audit_logs_no_update BEFORE UPDATE ON audit_logs "
-        "FOR EACH ROW SIGNAL SQLSTATE '45000' "
-        "SET MESSAGE_TEXT = 'audit_logs is append-only'"
-    )
-    op.execute(
-        "CREATE TRIGGER trg_audit_logs_no_delete BEFORE DELETE ON audit_logs "
-        "FOR EACH ROW SIGNAL SQLSTATE '45000' "
-        "SET MESSAGE_TEXT = 'audit_logs is append-only'"
-    )
 
 
 def downgrade() -> None:
-    op.execute("DROP TRIGGER IF EXISTS trg_audit_logs_no_delete")
-    op.execute("DROP TRIGGER IF EXISTS trg_audit_logs_no_update")
     op.drop_index("ix_audit_logs_created_at", table_name="audit_logs")
     op.drop_index("ix_audit_logs_request_id", table_name="audit_logs")
     op.drop_index("ix_audit_logs_action", table_name="audit_logs")

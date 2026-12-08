@@ -399,7 +399,7 @@ MEDIA_RTMP_BASE_URL=rtmp://localhost:1935
 - **명령 멱등성·순서 보장**: operation ID/version으로 중복 실행과 늦게 도착한 start가 최신 stop을 덮는 문제 방지
 - **실패 격리**: 제한된 지수 backoff 이후 `DEAD`로 격리하고 관리자 운영 요약에서 확인
 - **상태 reconciliation**: MediaMTX 훅으로 즉시 반영하고 콜백 재시도·느린 폴링으로 누락 상태 보정
-- **Append-only 감사 기록**: 인증·권한·카메라·스트림·이벤트 변경을 요청 ID와 함께 기록하고 DB trigger로 수정·삭제 차단
+- **Append-only 감사 기록**: 인증·권한·카메라·스트림·이벤트 변경을 요청 ID와 함께 기록하고 애플리케이션에서 수정·삭제 차단
 - **최소 권한 미디어 토큰**: action·path·만료 시간을 검증해 read와 publish 권한 분리
 - **배포 검증**: 컨테이너 health check 이후 데모 로그인부터 인증 HLS까지 E2E smoke 수행
 
