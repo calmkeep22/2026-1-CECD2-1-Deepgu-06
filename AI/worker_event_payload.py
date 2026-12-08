@@ -25,6 +25,11 @@ Environment variables:
                         Example: https://example.com/ai-media
     SLOWFAST_CONFIG     slowfast config path
     SLOWFAST_CANDIDATE  candidate/model version string
+    AI_OUTPUT_ROOT      local run artifact directory
+    MOTION_START_SCORE  motion gate event start threshold
+    MOTION_END_SCORE    motion gate event end threshold
+    BEDROCK_MODEL_ID    Bedrock vision model ID
+    BEDROCK_REGION      Bedrock runtime region
 """
 
 from __future__ import annotations
@@ -61,9 +66,9 @@ CALLBACK_SECRET = os.getenv("CALLBACK_SECRET", "").strip()
 PUBLIC_MEDIA_BASE_URL = os.getenv("PUBLIC_MEDIA_BASE_URL", "").rstrip("/")
 SLOWFAST_CONFIG = os.getenv(
     "SLOWFAST_CONFIG",
-    str(SLOWFAST_ROOT / "configs" / "eval_event_v3_start040_bedrock_qwen.yaml"),
+    str(SLOWFAST_ROOT / "configs" / "production_motion_bedrock.yaml"),
 )
-SLOWFAST_CANDIDATE = os.getenv("SLOWFAST_CANDIDATE", "es_d_t3_mix_cap5")
+SLOWFAST_CANDIDATE = os.getenv("SLOWFAST_CANDIDATE", "motion-bedrock-v1")
 
 # [수정] 스트리밍 환경에서 싸움 구간이 버퍼에 온전히 담기도록 버퍼 확대
 BUFFER_SEC = float(os.getenv("STREAM_BUFFER_SEC", "12.0"))
@@ -103,6 +108,26 @@ def _load_runtime_config(cctv_id: Optional[int], stream_id: Optional[str]):
         config["deployment"]["cctv_id"] = cctv_id
     if stream_id:
         config["deployment"]["stream_id"] = stream_id
+
+    output_root = os.getenv("AI_OUTPUT_ROOT", "").strip()
+    if output_root:
+        config.setdefault("project", {})["output_root"] = output_root
+
+    start_score = os.getenv("MOTION_START_SCORE", "").strip()
+    if start_score:
+        config.setdefault("thresholds", {})["start_score"] = float(start_score)
+
+    end_score = os.getenv("MOTION_END_SCORE", "").strip()
+    if end_score:
+        config.setdefault("thresholds", {})["end_score"] = float(end_score)
+
+    bedrock_model_id = os.getenv("BEDROCK_MODEL_ID", "").strip()
+    if bedrock_model_id:
+        config.setdefault("vlm", {})["model_id"] = bedrock_model_id
+
+    bedrock_region = os.getenv("BEDROCK_REGION", "").strip()
+    if bedrock_region:
+        config.setdefault("vlm", {})["region"] = bedrock_region
     # [수정] 스트리밍은 백엔드 POST용 event_payload + 클립/썸네일이 항상 필요.
     # eval용 config(save_run_artifacts/save_event_media=false)를 써도 강제로 켠다.
     # (event_payload=None 으로 인한 _absolutize_events 크래시 방지)

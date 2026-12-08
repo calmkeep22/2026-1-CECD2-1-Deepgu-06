@@ -312,6 +312,15 @@ class BedrockVLMProvider:
                     messages=[{"role": "user", "content": content}],
                     inferenceConfig={"maxTokens": self.max_tokens, "temperature": 0.0},
                 )
+                usage = response.get("usage", {})
+                metrics = response.get("metrics", {})
+                print(
+                    "[METRIC] bedrock_vlm_call "
+                    f"model={self.model_id} "
+                    f"input_tokens={int(usage.get('inputTokens', 0))} "
+                    f"output_tokens={int(usage.get('outputTokens', 0))} "
+                    f"latency_ms={int(metrics.get('latencyMs', 0))}"
+                )
                 return response["output"]["message"]["content"][0]["text"]
             except Exception as exc:  # noqa: BLE001 - 재시도 후 마지막 오류 재발생
                 last_err = exc

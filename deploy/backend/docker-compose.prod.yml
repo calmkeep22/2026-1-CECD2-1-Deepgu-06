@@ -20,6 +20,31 @@ services:
       retries: 5
       start_period: 20s
 
+  ai-worker:
+    image: ${AI_WORKER_IMAGE:-deepgu-ai-worker:local}
+    profiles: ["ai"]
+    env_file:
+      - ${RUNTIME_ENV_FILE:-.env.production}
+    environment:
+      EVENT_PAYLOAD_API: http://backend:8000/internal/event-payloads
+      SLOWFAST_CONFIG: /app/slowfast/configs/production_motion_bedrock.yaml
+      AI_OUTPUT_ROOT: /var/lib/deepgu-ai/runs
+    command:
+      - --stream
+      - ${AI_STREAM_URL:-rtmp://invalid/ai-profile-not-configured}
+      - --camera-id
+      - ${AI_CAMERA_ID:-ai-profile-not-configured}
+      - --stream-id
+      - ${AI_CAMERA_ID:-ai-profile-not-configured}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    cpus: ${AI_WORKER_CPUS:-2.0}
+    mem_limit: ${AI_WORKER_MEMORY:-6g}
+    volumes:
+      - ai-worker-data:/var/lib/deepgu-ai
+
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
@@ -49,6 +74,7 @@ services:
       - caddy-config:/config
 
 volumes:
+  ai-worker-data:
   redis-data:
   caddy-data:
   caddy-config:

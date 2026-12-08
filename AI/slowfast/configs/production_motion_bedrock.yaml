@@ -1,0 +1,64 @@
+project:
+  output_root: /var/lib/deepgu-ai/runs
+
+clip:
+  resize:
+    height: 160
+    width: 160
+  sampled_frames: 13
+  sampling: uniform
+  stride_sec: 1.0
+  temporal_window_sec: 2.0
+
+fast_model:
+  # No trained checkpoint is required. The fast stage uses mean frame
+  # difference as a cheap CPU motion gate; Bedrock performs the semantic check.
+  checkpoint_path: null
+  device: cpu
+  fallback_mode: heuristic
+  batch_size: 8
+
+fusion:
+  fast_weight: 1.0
+  only_when_vlm_called: true
+  vlm_weight: 0.0
+
+outputs:
+  save_clip_manifest: false
+  save_event_media: true
+  save_frame_samples: false
+  save_run_artifacts: true
+
+thresholds:
+  # These defaults preserve the previously evaluated event boundaries. Tune
+  # them with MOTION_START_SCORE and MOTION_END_SCORE on representative video.
+  start_score: 0.40
+  end_score: 0.36
+  min_event_duration_sec: 0.5
+  score_smoothing:
+    enabled: true
+    method: moving_average
+    window_size: 3
+  split:
+    enabled: true
+    min_consecutive_clips: 2
+    score_threshold: 0.40
+
+vlm:
+  enabled: true
+  level: event
+  prompt_mode: v3
+  provider: bedrock
+  model_id: qwen.qwen3-vl-235b-a22b
+  region: us-east-1
+  max_tokens: 256
+  accept_threshold: 0.65
+  reject_threshold: 0.35
+  uncertain_action: keep
+  peak_margin_sec: 4.0
+  sampling_mode: adaptive
+  adaptive_threshold_sec: 20.0
+  uniform_frames: 12
+  peak_frames: 8
+  sampled_frames: 12
+  sampled_frames_per_event: 8

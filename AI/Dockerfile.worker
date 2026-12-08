@@ -1,0 +1,27 @@
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    SLOWFAST_CONFIG=/app/slowfast/configs/production_motion_bedrock.yaml \
+    AI_OUTPUT_ROOT=/var/lib/deepgu-ai/runs
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-worker.txt ./requirements-worker.txt
+RUN pip install --no-cache-dir -r requirements-worker.txt
+
+COPY worker_event_payload.py ./worker_event_payload.py
+COPY internal_auth.py ./internal_auth.py
+COPY slowfast ./slowfast
+
+RUN mkdir -p /var/lib/deepgu-ai/runs \
+    && useradd --create-home --uid 10001 worker \
+    && chown -R worker:worker /var/lib/deepgu-ai
+
+USER worker
+
+ENTRYPOINT ["python", "worker_event_payload.py"]
