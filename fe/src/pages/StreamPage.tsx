@@ -39,6 +39,21 @@ const StreamPage = () => {
     }
   }, []);
 
+  const waitForStatus = useCallback(async (
+    camera: Camera,
+    terminalStatuses: string[],
+    attempts = 15,
+  ) => {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const status = await loadStatus(camera);
+      if (status && terminalStatuses.includes(status.camera_status)) return status;
+      if (attempt < attempts - 1) {
+        await new Promise(resolve => window.setTimeout(resolve, 1000));
+      }
+    }
+    return null;
+  }, [loadStatus]);
+
   useEffect(() => {
     if (!user?.isDemo || !selected) return;
     let cancelled = false;
@@ -98,7 +113,12 @@ const StreamPage = () => {
     setActionLoading(true);
     try {
       await startStream(selected.cameraId);
-      await loadStatus(selected);
+      setStreamStatus(current => ({
+        camera_id: selected.cameraId,
+        camera_status: "STARTING",
+        current_session: current?.current_session ?? null,
+      }));
+      await waitForStatus(selected, ["RUNNING", "FAILED"]);
     } catch (err: unknown) {
       alert(getApiErrorMessage(err, "스트림 시작 실패"));
     } finally {
@@ -111,7 +131,12 @@ const StreamPage = () => {
     setActionLoading(true);
     try {
       await stopStream(selected.cameraId);
-      await loadStatus(selected);
+      setStreamStatus({
+        camera_id: selected.cameraId,
+        camera_status: "STOPPED",
+        current_session: null,
+      });
+      await waitForStatus(selected, ["STOPPED", "FAILED"], 5);
     } catch (err: unknown) {
       alert(getApiErrorMessage(err, "스트림 종료 실패"));
     } finally {

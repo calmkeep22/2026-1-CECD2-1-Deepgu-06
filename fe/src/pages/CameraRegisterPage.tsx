@@ -5,6 +5,7 @@ import { createCamera } from "../api/camera";
 import Layout from "../components/Layout";
 
 const steps = ["기본 정보", "스트림 설정", "확인"];
+const RTMP_SERVER_URL = import.meta.env.VITE_RTMP_SERVER_URL || "rtmp://media.deepgu.cloud/live";
 
 const CameraRegisterPage = () => {
   const navigate = useNavigate();
@@ -153,7 +154,7 @@ const CameraRegisterPage = () => {
               </div>
               <div style={{ padding: 14, background: "var(--bg-soft)", borderRadius: 8 }}>
                 <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-2)", marginBottom: 6 }}>RTMP 서버 주소</div>
-                <div className="mono" style={{ fontSize: 12, color: "var(--primary-ink)" }}>rtmp://your-server/live</div>
+                <div className="mono" style={{ fontSize: 12, color: "var(--primary-ink)" }}>{RTMP_SERVER_URL}</div>
               </div>
             </div>
           )}
