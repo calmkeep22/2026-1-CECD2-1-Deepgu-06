@@ -36,6 +36,17 @@ class MediaTokenResponse(BaseModel):
     path: str
 
 
+class AiStreamTokenRequest(BaseModel):
+    camera_id: str
+
+
+class AiStreamTokenResponse(BaseModel):
+    token: str
+    expires_at: datetime
+    stream_key: str
+    path: str
+
+
 class StreamCallbackRequest(BaseModel):
     camera_id: str
     status: str

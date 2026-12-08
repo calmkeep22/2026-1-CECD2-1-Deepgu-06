@@ -3,6 +3,9 @@ from __future__ import annotations
 import base64
 import importlib.util
 import sys
+import threading
+import time
+from collections import defaultdict, deque
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Dict, List
@@ -25,6 +28,25 @@ _V4_SUBQ_KEYS = (
     "aftermath",
     "physical_contact",
 )
+
+_BEDROCK_CALL_LOCK = threading.Lock()
+_BEDROCK_CALL_TIMES = defaultdict(deque)
+
+
+def _reserve_bedrock_call(model_id, max_calls_per_hour, min_call_interval_sec):
+    if max_calls_per_hour < 1:
+        raise ValueError("Bedrock max_calls_per_hour must be at least 1")
+    now = time.monotonic()
+    effective_interval = max(min_call_interval_sec, 3600.0 / max_calls_per_hour)
+    with _BEDROCK_CALL_LOCK:
+        calls = _BEDROCK_CALL_TIMES[model_id]
+        while calls and now - calls[0] >= 3600:
+            calls.popleft()
+        if len(calls) >= max_calls_per_hour:
+            raise RuntimeError("Bedrock hourly call limit reached")
+        if calls and now - calls[-1] < effective_interval:
+            raise RuntimeError("Bedrock minimum call interval has not elapsed")
+        calls.append(now)
 
 
 class MockVLMProvider:
@@ -277,6 +299,8 @@ class BedrockVLMProvider:
         self.region = str(config.get("region", "us-east-1"))
         self.max_tokens = int(config.get("max_tokens", 256))
         self.sampled_frames = int(config.get("sampled_frames", 6))
+        self.max_calls_per_hour = int(config.get("max_calls_per_hour", 60))
+        self.min_call_interval_sec = float(config.get("min_call_interval_sec", 5.0))
         self._client = None
 
     def _get_client(self):
@@ -286,6 +310,11 @@ class BedrockVLMProvider:
         return self._client
 
     def invoke(self, clip_record, prompt):
+        _reserve_bedrock_call(
+            self.model_id,
+            self.max_calls_per_hour,
+            self.min_call_interval_sec,
+        )
         sampled = _sample_frames(clip_record["frames"], self.sampled_frames)
 
         content = []
@@ -303,7 +332,6 @@ class BedrockVLMProvider:
         content.append({"text": prompt})
 
         # 일시적 오류(throttling/timeout) 대비 지수 백오프 재시도
-        import time
         last_err = None
         for attempt in range(5):
             try:

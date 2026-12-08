@@ -1,7 +1,44 @@
 import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from app.api import internal as internal_api
+
+
+def test_ai_stream_token_issues_short_lived_camera_token(client, db, monkeypatch):
+    camera = SimpleNamespace(camera_id="camera-01", stream_key="stream-01", active=True)
+    db.query.return_value.filter.return_value.first.return_value = camera
+    expires_at = datetime.now(UTC) + timedelta(minutes=15)
+    monkeypatch.setattr(
+        internal_api,
+        "create_media_read_token",
+        lambda **_: ("short-lived-token", expires_at),
+    )
+
+    response = client.post(
+        "/internal/ai/stream-token",
+        headers={"X-Callback-Secret": "test-callback-secret"},
+        json={"camera_id": "camera-01"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["token"] == "short-lived-token"
+    assert response.json()["data"]["stream_key"] == "stream-01"
+    assert response.json()["data"]["path"] == "live/stream-01"
+
+
+def test_ai_stream_token_rejects_unknown_camera(client, db):
+    db.query.return_value.filter.return_value.first.return_value = None
+
+    response = client.post(
+        "/internal/ai/stream-token",
+        headers={"X-Callback-Secret": "test-callback-secret"},
+        json={"camera_id": "missing-camera"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "CAMERA_NOT_FOUND"
 
 
 def test_stream_callback_rejects_invalid_secret(client, monkeypatch):

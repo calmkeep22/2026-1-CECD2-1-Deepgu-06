@@ -87,6 +87,8 @@ class MotionWorkerTests(unittest.TestCase):
             "MOTION_END_SCORE": "0.20",
             "BEDROCK_MODEL_ID": "override-model",
             "BEDROCK_REGION": "ap-northeast-1",
+            "BEDROCK_MAX_CALLS_PER_HOUR": "12",
+            "BEDROCK_MIN_CALL_INTERVAL_SECONDS": "3",
         }
         with mock.patch.dict(os.environ, env, clear=False):
             config = worker_event_payload._load_runtime_config(None, "camera-1")
@@ -96,6 +98,58 @@ class MotionWorkerTests(unittest.TestCase):
         self.assertEqual(config["thresholds"]["end_score"], 0.20)
         self.assertEqual(config["vlm"]["model_id"], "override-model")
         self.assertEqual(config["vlm"]["region"], "ap-northeast-1")
+        self.assertEqual(config["vlm"]["max_calls_per_hour"], 12)
+        self.assertEqual(config["vlm"]["min_call_interval_sec"], 3.0)
+
+    def test_bedrock_provider_enforces_hourly_call_cap(self):
+        provider = BedrockVLMProvider(
+            {
+                "model_id": "rate-limit-test-model",
+                "region": "us-east-1",
+                "sampled_frames": 1,
+                "max_calls_per_hour": 1,
+                "min_call_interval_sec": 0,
+            }
+        )
+        provider._client = FakeBedrockClient()
+        frame = np.zeros((8, 8, 3), dtype=np.uint8)
+
+        provider.invoke({"frames": [frame]}, "test prompt")
+        with self.assertRaisesRegex(RuntimeError, "hourly call limit"):
+            provider.invoke({"frames": [frame]}, "test prompt")
+
+    def test_stream_url_uses_short_lived_backend_token(self):
+        import worker_event_payload
+
+        response = mock.MagicMock()
+        response.json.return_value = {
+            "data": {"stream_key": "stream 01", "token": "signed.token/value"}
+        }
+        session = mock.MagicMock()
+        session.__enter__.return_value.send.return_value = response
+
+        with (
+            mock.patch.object(worker_event_payload, "STREAM_TOKEN_API", "http://backend/internal/ai/stream-token"),
+            mock.patch.object(worker_event_payload, "AI_MEDIA_RTMP_BASE_URL", "rtmp://10.0.2.10:1935"),
+            mock.patch.object(worker_event_payload, "CALLBACK_SECRET", "shared-secret"),
+            mock.patch.object(worker_event_payload.requests, "Session", return_value=session),
+        ):
+            stream_url = worker_event_payload._request_stream_url("camera-01")
+
+        self.assertEqual(
+            stream_url,
+            "rtmp://10.0.2.10:1935/live/stream%2001?token=signed.token%2Fvalue",
+        )
+        prepared = session.__enter__.return_value.send.call_args.args[0]
+        self.assertEqual(len(prepared.headers["X-Internal-Signature"]), 64)
+
+    def test_stream_url_logging_redacts_token(self):
+        import worker_event_payload
+
+        self.assertEqual(
+            worker_event_payload._redact_url("rtmp://media/live/camera?token=secret"),
+            "rtmp://media/live/camera",
+        )
 
 
 if __name__ == "__main__":
