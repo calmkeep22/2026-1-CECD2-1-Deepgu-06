@@ -110,6 +110,59 @@ nonces at the backend. Rotate `CALLBACK_SECRET` on the backend, media host, and
 AI worker together during a maintenance window; mixed values make internal
 requests fail closed.
 
+## CPU motion AI worker with optional Bedrock
+
+The optional AI worker runs as a resource-limited container on the backend EC2
+host. It keeps only resized 320x180 frames in memory and uses frame-difference
+motion to create events. Bedrock is disabled by default, so the normal worker
+path has no model-call charge and needs no Bedrock IAM permission. Qwen3 VL can
+still be enabled later as an optional second-stage refiner.
+
+Add these values to `deploy/backend/.env.production` before the first AI
+deployment:
+
+```bash
+AI_MEDIA_RTMP_BASE_URL=rtmp://<media-private-ip>:1935
+AI_MAX_CONCURRENT_CAMERAS=1
+AI_CAMERA_DISCOVERY_INTERVAL_SECONDS=5
+AI_WORKER_CPUS=1.0
+AI_WORKER_MEMORY=2g
+AI_OUTPUT_ROOT=/var/lib/deepgu-ai/runs
+AI_KEEP_RUN_ARTIFACTS=false
+AI_CAPTURE_WIDTH=320
+AI_CAPTURE_HEIGHT=180
+MOTION_START_SCORE=0.40
+MOTION_END_SCORE=0.36
+BEDROCK_ENABLED=false
+BEDROCK_MODEL_ID=qwen.qwen3-vl-235b-a22b
+BEDROCK_REGION=us-east-1
+BEDROCK_MAX_CALLS_PER_HOUR=60
+BEDROCK_MIN_CALL_INTERVAL_SECONDS=5
+SLOWFAST_CANDIDATE=motion-cpu-v1
+```
+
+The worker never stores a long-lived MediaMTX read token. On every RTMP
+reconnection it sends an HMAC-signed request to the backend, receives a fresh
+camera-scoped 15-minute token, and omits the token from its logs.
+
+The worker also polls an HMAC-protected backend endpoint for cameras whose
+stream status is `RUNNING`. It starts and stops per-camera analysis threads
+automatically, so registering a camera does not require editing the server
+environment. `AI_MAX_CONCURRENT_CAMERAS` limits CPU usage when several cameras
+are streaming at once.
+
+Only when `BEDROCK_ENABLED=true`, the backend EC2 instance role needs
+`bedrock:InvokeModel` for:
+
+```text
+arn:aws:bedrock:us-east-1::foundation-model/qwen.qwen3-vl-235b-a22b
+```
+
+The `AI Worker CI/CD` workflow builds the image in the existing
+`deepgu-backend` ECR repository with `ai-*` tags and deploys it through SSM.
+The backend must already be deployed because the AI deployment reuses the
+backend Compose project and its `.deploy-image` file.
+
 After pulling a version with these schema changes, run `alembic upgrade head`
 before starting the new backend. This creates the outbox and audit tables and
 adds camera operation versions and user token versions.

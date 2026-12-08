@@ -20,6 +20,31 @@ services:
       retries: 5
       start_period: 20s
 
+  ai-worker:
+    image: ${AI_WORKER_IMAGE:-deepgu-ai-worker:local}
+    profiles: ["ai"]
+    env_file:
+      - ${RUNTIME_ENV_FILE:-.env.production}
+    environment:
+      EVENT_PAYLOAD_API: http://backend:8000/internal/event-payloads
+      STREAM_TOKEN_API: http://backend:8000/internal/ai/stream-token
+      CAMERA_DISCOVERY_API: http://backend:8000/internal/ai/cameras
+      SLOWFAST_CONFIG: /app/slowfast/configs/production_motion_bedrock.yaml
+      AI_OUTPUT_ROOT: /var/lib/deepgu-ai/runs
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    cpus: ${AI_WORKER_CPUS:-1.0}
+    mem_limit: ${AI_WORKER_MEMORY:-2g}
+    volumes:
+      - ai-worker-data:/var/lib/deepgu-ai
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
@@ -49,6 +74,7 @@ services:
       - caddy-config:/config
 
 volumes:
+  ai-worker-data:
   redis-data:
   caddy-data:
   caddy-config:

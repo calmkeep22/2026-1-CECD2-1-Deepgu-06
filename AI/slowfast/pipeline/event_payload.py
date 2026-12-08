@@ -171,10 +171,18 @@ def _build_score_timeline(event, score_by_clip, vlm_outputs):
 
 
 def _build_model_info(config):
-    fast_checkpoint = Path(config["fast_model"]["checkpoint_path"]).name
+    fast_model_config = config["fast_model"]
+    checkpoint_path = fast_model_config.get("checkpoint_path")
+    fast_checkpoint = Path(checkpoint_path).name if checkpoint_path else None
+    fast_stage = (
+        "trained_model"
+        if checkpoint_path
+        else str(fast_model_config.get("fallback_mode", "heuristic"))
+    )
     config_path = config.get("_meta", {}).get("config_path")
     return {
         "fast_checkpoint": fast_checkpoint,
+        "fast_stage": fast_stage,
         "vlm_provider": str(config["vlm"].get("provider", "mock")),
         "vlm_sampled_frames": int(config["vlm"].get("sampled_frames", 0)),
         "pipeline_config": Path(config_path).name if config_path else None,

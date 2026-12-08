@@ -9,9 +9,18 @@ from app.core.broadcaster import broadcast as broadcast_event
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import AppException
+from app.core.enums import CameraStatus
 from app.core.internal_auth import verify_internal_request
+from app.core.media_token import create_media_read_token
+from app.models.camera import Camera
 from app.schemas.event import EventCreateRequest, EventItem
-from app.schemas.stream import StreamCallbackRequest
+from app.schemas.stream import (
+    AiCameraItem,
+    AiCameraListResponse,
+    AiStreamTokenRequest,
+    AiStreamTokenResponse,
+    StreamCallbackRequest,
+)
 from app.services.event_service import EventService
 from app.services.event_payload_parser import EventIngestionCommand, parse_event_payload
 from app.services.stream_service import StreamService
@@ -23,6 +32,48 @@ router = APIRouter(prefix="/internal", tags=["internal"])
 
 async def require_callback_secret(request: Request) -> None:
     await verify_internal_request(request)
+
+
+@router.get("/ai/cameras")
+def list_ai_cameras(
+    db: Session = Depends(get_db),
+    _: None = Depends(require_callback_secret),
+):
+    cameras = (
+        db.query(Camera)
+        .filter(Camera.active.is_(True), Camera.status == CameraStatus.RUNNING.value)
+        .order_by(Camera.id)
+        .all()
+    )
+    return success_response(
+        AiCameraListResponse(
+            cameras=[AiCameraItem(camera_id=camera.camera_id) for camera in cameras]
+        ).model_dump()
+    )
+
+
+@router.post("/ai/stream-token")
+def issue_ai_stream_token(
+    payload: AiStreamTokenRequest,
+    db: Session = Depends(get_db),
+    _: None = Depends(require_callback_secret),
+):
+    camera = db.query(Camera).filter(Camera.camera_id == payload.camera_id).first()
+    if camera is None or not camera.active:
+        raise AppException(404, "CAMERA_NOT_FOUND", "카메라를 찾을 수 없습니다.")
+    token, expires_at = create_media_read_token(
+        user_id=0,
+        camera_id=camera.camera_id,
+        stream_key=camera.stream_key,
+    )
+    return success_response(
+        AiStreamTokenResponse(
+            token=token,
+            expires_at=expires_at,
+            stream_key=camera.stream_key,
+            path=f"live/{camera.stream_key}",
+        ).model_dump()
+    )
 
 
 @router.post("/streams/callback")

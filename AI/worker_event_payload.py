@@ -25,6 +25,12 @@ Environment variables:
                         Example: https://example.com/ai-media
     SLOWFAST_CONFIG     slowfast config path
     SLOWFAST_CANDIDATE  candidate/model version string
+    AI_OUTPUT_ROOT      local run artifact directory
+    MOTION_START_SCORE  motion gate event start threshold
+    MOTION_END_SCORE    motion gate event end threshold
+    BEDROCK_ENABLED     optional paid VLM refinement (default: false)
+    BEDROCK_MODEL_ID    Bedrock vision model ID
+    BEDROCK_REGION      Bedrock runtime region
 """
 
 from __future__ import annotations
@@ -32,13 +38,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 import tempfile
+import threading
 import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import cv2
 import requests
@@ -57,13 +66,16 @@ from utils.video import save_video
 
 
 EVENT_PAYLOAD_API = os.getenv("EVENT_PAYLOAD_API", "").strip()
+STREAM_TOKEN_API = os.getenv("STREAM_TOKEN_API", "").strip()
+CAMERA_DISCOVERY_API = os.getenv("CAMERA_DISCOVERY_API", "").strip()
+AI_MEDIA_RTMP_BASE_URL = os.getenv("AI_MEDIA_RTMP_BASE_URL", "").rstrip("/")
 CALLBACK_SECRET = os.getenv("CALLBACK_SECRET", "").strip()
 PUBLIC_MEDIA_BASE_URL = os.getenv("PUBLIC_MEDIA_BASE_URL", "").rstrip("/")
 SLOWFAST_CONFIG = os.getenv(
     "SLOWFAST_CONFIG",
-    str(SLOWFAST_ROOT / "configs" / "eval_event_v3_start040_bedrock_qwen.yaml"),
+    str(SLOWFAST_ROOT / "configs" / "production_motion_bedrock.yaml"),
 )
-SLOWFAST_CANDIDATE = os.getenv("SLOWFAST_CANDIDATE", "es_d_t3_mix_cap5")
+SLOWFAST_CANDIDATE = os.getenv("SLOWFAST_CANDIDATE", "motion-cpu-v1")
 
 # [수정] 스트리밍 환경에서 싸움 구간이 버퍼에 온전히 담기도록 버퍼 확대
 BUFFER_SEC = float(os.getenv("STREAM_BUFFER_SEC", "12.0"))
@@ -72,9 +84,53 @@ MIN_BUFFER_SEC = float(os.getenv("MIN_BUFFER_SEC", "6.0"))
 EVENT_COOLDOWN_SEC = float(os.getenv("EVENT_COOLDOWN_SEC", "8.0"))
 CONFIDENCE_THRESHOLD = float(os.getenv("EVENT_CONFIDENCE_THRESHOLD", "0.45"))
 RECONNECT_SEC = float(os.getenv("RECONNECT_SEC", "5"))
+CAPTURE_WIDTH = int(os.getenv("AI_CAPTURE_WIDTH", "320"))
+CAPTURE_HEIGHT = int(os.getenv("AI_CAPTURE_HEIGHT", "180"))
 DEBUG_SCORE_LOG = os.getenv("DEBUG_SCORE_LOG", "1").lower() not in {"0", "false", "no"}
 # [수정] 버퍼 스니펫을 저장해서 실제 수신 영상 확인용 디버그 옵션
 DEBUG_SAVE_SNIPPET_DIR = os.getenv("DEBUG_SAVE_SNIPPET_DIR", "")
+KEEP_RUN_ARTIFACTS = os.getenv("AI_KEEP_RUN_ARTIFACTS", "0").lower() in {"1", "true", "yes"}
+MAX_CONCURRENT_CAMERAS = max(1, int(os.getenv("AI_MAX_CONCURRENT_CAMERAS", "1")))
+CAMERA_DISCOVERY_INTERVAL_SEC = max(1.0, float(os.getenv("AI_CAMERA_DISCOVERY_INTERVAL_SECONDS", "5")))
+
+
+def _redact_url(value: str) -> str:
+    parsed = urlsplit(value)
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
+
+
+def _request_stream_url(camera_id: str) -> str:
+    if not STREAM_TOKEN_API or not AI_MEDIA_RTMP_BASE_URL:
+        raise RuntimeError("STREAM_TOKEN_API and AI_MEDIA_RTMP_BASE_URL are required")
+    if not CALLBACK_SECRET:
+        raise RuntimeError("CALLBACK_SECRET is not configured")
+
+    request = requests.Request("POST", STREAM_TOKEN_API, json={"camera_id": camera_id})
+    prepared = request.prepare()
+    sign_prepared_request(prepared, CALLBACK_SECRET)
+    with requests.Session() as session:
+        response = session.send(prepared, timeout=10)
+    response.raise_for_status()
+    data = response.json()["data"]
+    stream_key = quote(str(data["stream_key"]), safe="")
+    token = quote(str(data["token"]), safe="")
+    return f"{AI_MEDIA_RTMP_BASE_URL}/live/{stream_key}?token={token}"
+
+
+def _request_active_camera_ids() -> List[str]:
+    if not CAMERA_DISCOVERY_API:
+        raise RuntimeError("CAMERA_DISCOVERY_API is required")
+    if not CALLBACK_SECRET:
+        raise RuntimeError("CALLBACK_SECRET is not configured")
+
+    request = requests.Request("GET", CAMERA_DISCOVERY_API)
+    prepared = request.prepare()
+    sign_prepared_request(prepared, CALLBACK_SECRET)
+    with requests.Session() as session:
+        response = session.send(prepared, timeout=10)
+    response.raise_for_status()
+    cameras = response.json()["data"]["cameras"]
+    return [str(camera["camera_id"]) for camera in cameras]
 
 
 def _now_utc():
@@ -103,6 +159,43 @@ def _load_runtime_config(cctv_id: Optional[int], stream_id: Optional[str]):
         config["deployment"]["cctv_id"] = cctv_id
     if stream_id:
         config["deployment"]["stream_id"] = stream_id
+
+    output_root = os.getenv("AI_OUTPUT_ROOT", "").strip()
+    if output_root:
+        config.setdefault("project", {})["output_root"] = output_root
+
+    start_score = os.getenv("MOTION_START_SCORE", "").strip()
+    if start_score:
+        config.setdefault("thresholds", {})["start_score"] = float(start_score)
+
+    end_score = os.getenv("MOTION_END_SCORE", "").strip()
+    if end_score:
+        config.setdefault("thresholds", {})["end_score"] = float(end_score)
+
+    bedrock_enabled = os.getenv("BEDROCK_ENABLED", "").strip()
+    if bedrock_enabled:
+        config.setdefault("vlm", {})["enabled"] = bedrock_enabled.lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+
+    bedrock_model_id = os.getenv("BEDROCK_MODEL_ID", "").strip()
+    if bedrock_model_id:
+        config.setdefault("vlm", {})["model_id"] = bedrock_model_id
+
+    bedrock_region = os.getenv("BEDROCK_REGION", "").strip()
+    if bedrock_region:
+        config.setdefault("vlm", {})["region"] = bedrock_region
+
+    max_calls = os.getenv("BEDROCK_MAX_CALLS_PER_HOUR", "").strip()
+    if max_calls:
+        config.setdefault("vlm", {})["max_calls_per_hour"] = int(max_calls)
+
+    min_interval = os.getenv("BEDROCK_MIN_CALL_INTERVAL_SECONDS", "").strip()
+    if min_interval:
+        config.setdefault("vlm", {})["min_call_interval_sec"] = float(min_interval)
     # [수정] 스트리밍은 백엔드 POST용 event_payload + 클립/썸네일이 항상 필요.
     # eval용 config(save_run_artifacts/save_event_media=false)를 써도 강제로 켠다.
     # (event_payload=None 으로 인한 _absolutize_events 크래시 방지)
@@ -372,17 +465,30 @@ def _warmup_vlm(config):
         traceback.print_exc()
 
 
-def run_stream(stream_url: str, camera_id: str, cctv_id: Optional[int], stream_id: Optional[str]):
+def run_stream(
+    stream_url: Optional[str],
+    camera_id: str,
+    cctv_id: Optional[int],
+    stream_id: Optional[str],
+    stop_event: Optional[threading.Event] = None,
+):
+    stop_event = stop_event or threading.Event()
     config = _load_runtime_config(cctv_id=cctv_id, stream_id=stream_id or camera_id)
     _warmup_vlm(config)
     sent_cache: Dict[Tuple[str, int], datetime] = {}
 
-    while True:
-        print(f"[worker_event_payload] connecting: {stream_url}")
-        cap = cv2.VideoCapture(stream_url)
+    while not stop_event.is_set():
+        try:
+            current_stream_url = stream_url or _request_stream_url(camera_id)
+        except Exception as exc:
+            print(f"[worker_event_payload] stream token failed: {exc}; retry in {RECONNECT_SEC}s")
+            stop_event.wait(RECONNECT_SEC)
+            continue
+        print(f"[worker_event_payload] connecting: {_redact_url(current_stream_url)}")
+        cap = cv2.VideoCapture(current_stream_url)
         if not cap.isOpened():
             print(f"[worker_event_payload] open failed, retry in {RECONNECT_SEC}s")
-            time.sleep(RECONNECT_SEC)
+            stop_event.wait(RECONNECT_SEC)
             continue
 
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
@@ -398,7 +504,7 @@ def run_stream(stream_url: str, camera_id: str, cctv_id: Optional[int], stream_i
         ts_buf = deque(maxlen=max_buffer)
         frame_count = 0
 
-        while True:
+        while not stop_event.is_set():
             ok, frame = cap.read()
             if not ok:
                 print("[worker_event_payload] stream disconnected, reconnecting...")
@@ -407,7 +513,12 @@ def run_stream(stream_url: str, camera_id: str, cctv_id: Optional[int], stream_i
             if frame is None:
                 continue
 
-            frame_buf.append(frame.copy())
+            analysis_frame = cv2.resize(
+                frame,
+                (CAPTURE_WIDTH, CAPTURE_HEIGHT),
+                interpolation=cv2.INTER_AREA,
+            )
+            frame_buf.append(analysis_frame)
             ts_buf.append(_now_utc())
             frame_count += 1
 
@@ -426,6 +537,7 @@ def run_stream(stream_url: str, camera_id: str, cctv_id: Optional[int], stream_i
                 stamp = snippet_started_at.strftime("%Y%m%dT%H%M%S")
                 shutil.copy(temp_video, str(Path(DEBUG_SAVE_SNIPPET_DIR) / f"snippet_{stamp}.mp4"))
             run_name = _make_run_name(camera_id)
+            run_output_dir = None
 
             try:
                 result = run_single_video_pipeline(
@@ -434,6 +546,7 @@ def run_stream(stream_url: str, camera_id: str, cctv_id: Optional[int], stream_i
                     run_name=run_name,
                     verbose=False,
                 )
+                run_output_dir = result.get("output_dir")
                 result["thresholds"] = dict(config.get("thresholds", {}))
                 result["router"] = dict(config.get("router", {}))
                 _log_score_summary(result)
@@ -462,22 +575,81 @@ def run_stream(stream_url: str, camera_id: str, cctv_id: Optional[int], stream_i
                     os.remove(temp_video)
                 except OSError:
                     pass
+                if run_output_dir and not KEEP_RUN_ARTIFACTS:
+                    shutil.rmtree(run_output_dir, ignore_errors=True)
 
         cap.release()
-        time.sleep(RECONNECT_SEC)
+        stop_event.wait(RECONNECT_SEC)
+
+
+def run_supervisor():
+    workers: Dict[str, Tuple[threading.Thread, threading.Event]] = {}
+    print(
+        "[worker_event_payload] camera discovery enabled "
+        f"max_concurrent={MAX_CONCURRENT_CAMERAS}"
+    )
+
+    while True:
+        for camera_id, (thread, _) in list(workers.items()):
+            if not thread.is_alive():
+                workers.pop(camera_id, None)
+
+        try:
+            active_ids = list(dict.fromkeys(_request_active_camera_ids()))
+        except Exception as exc:
+            print(
+                f"[worker_event_payload] camera discovery failed: {exc}; "
+                f"retry in {CAMERA_DISCOVERY_INTERVAL_SEC}s"
+            )
+            time.sleep(CAMERA_DISCOVERY_INTERVAL_SEC)
+            continue
+
+        active_set = set(active_ids)
+        for camera_id, (thread, stop_event) in list(workers.items()):
+            if camera_id not in active_set:
+                print(f"[worker_event_payload] stopping camera={camera_id}")
+                stop_event.set()
+                thread.join(timeout=1)
+                if not thread.is_alive():
+                    workers.pop(camera_id, None)
+
+        for camera_id in active_ids:
+            if camera_id in workers or len(workers) >= MAX_CONCURRENT_CAMERAS:
+                continue
+            stop_event = threading.Event()
+            thread = threading.Thread(
+                target=run_stream,
+                kwargs={
+                    "stream_url": None,
+                    "camera_id": camera_id,
+                    "cctv_id": None,
+                    "stream_id": camera_id,
+                    "stop_event": stop_event,
+                },
+                name=f"camera-{camera_id}",
+                daemon=True,
+            )
+            workers[camera_id] = (thread, stop_event)
+            print(f"[worker_event_payload] starting camera={camera_id}")
+            thread.start()
+
+        time.sleep(CAMERA_DISCOVERY_INTERVAL_SEC)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--stream", required=True)
-    parser.add_argument("--camera-id", required=True)
+    parser.add_argument("--stream", default=None)
+    parser.add_argument("--camera-id", default=None)
     parser.add_argument("--cctv-id", type=int, default=None)
     parser.add_argument("--stream-id", default=None)
     args = parser.parse_args()
 
-    run_stream(
-        stream_url=args.stream,
-        camera_id=args.camera_id,
-        cctv_id=args.cctv_id,
-        stream_id=args.stream_id,
-    )
+    if args.camera_id:
+        run_stream(
+            stream_url=args.stream,
+            camera_id=args.camera_id,
+            cctv_id=args.cctv_id,
+            stream_id=args.stream_id,
+        )
+    else:
+        run_supervisor()

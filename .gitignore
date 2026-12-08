@@ -63,6 +63,7 @@ CLAUDE.md
 *.txt
 !requirements.txt
 !**/requirements.txt
+!**/requirements-*.txt
 !**/requirements-test.txt
 !robots.txt
 !**/robots.txt

@@ -8,6 +8,7 @@ set -euo pipefail
 DEPLOY_DIR="/opt/deepgu/deploy/backend"
 ENV_FILE="$DEPLOY_DIR/.env.production"
 IMAGE_ENV_FILE="$DEPLOY_DIR/.deploy-image"
+AI_IMAGE_ENV_FILE="$DEPLOY_DIR/.deploy-ai-image"
 
 if [[ ! -f "$ENV_FILE" ]]; then
   echo "Missing $ENV_FILE. Create it from .env.production.example before the first deployment." >&2
@@ -23,13 +24,20 @@ printf 'BACKEND_IMAGE=%s\n' "$IMAGE_URI:$IMAGE_TAG" > "$IMAGE_ENV_FILE"
 chmod 600 "$IMAGE_ENV_FILE"
 
 cd "$DEPLOY_DIR"
-docker compose --env-file "$IMAGE_ENV_FILE" -f docker-compose.prod.yml \
+COMPOSE_ENV=(--env-file "$ENV_FILE" --env-file "$IMAGE_ENV_FILE")
+COMPOSE_PROFILE=()
+if [[ -f "$AI_IMAGE_ENV_FILE" ]]; then
+  COMPOSE_ENV+=(--env-file "$AI_IMAGE_ENV_FILE")
+  COMPOSE_PROFILE=(--profile ai)
+fi
+
+docker compose "${COMPOSE_ENV[@]}" "${COMPOSE_PROFILE[@]}" -f docker-compose.prod.yml \
   run --rm backend alembic upgrade head
-docker compose --env-file "$IMAGE_ENV_FILE" -f docker-compose.prod.yml \
+docker compose "${COMPOSE_ENV[@]}" "${COMPOSE_PROFILE[@]}" -f docker-compose.prod.yml \
   up -d --no-build --remove-orphans
 
 for _ in {1..20}; do
-  if docker compose --env-file "$IMAGE_ENV_FILE" -f docker-compose.prod.yml \
+  if docker compose "${COMPOSE_ENV[@]}" "${COMPOSE_PROFILE[@]}" -f docker-compose.prod.yml \
     exec -T backend python -c \
       "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=3)"; then
     echo "Backend deployment is healthy."
@@ -38,5 +46,5 @@ for _ in {1..20}; do
   sleep 3
 done
 
-docker compose --env-file "$IMAGE_ENV_FILE" -f docker-compose.prod.yml logs --tail=100 backend
+docker compose "${COMPOSE_ENV[@]}" "${COMPOSE_PROFILE[@]}" -f docker-compose.prod.yml logs --tail=100 backend
 exit 1
