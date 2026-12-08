@@ -123,7 +123,8 @@ deployment:
 
 ```bash
 AI_MEDIA_RTMP_BASE_URL=rtmp://<media-private-ip>:1935
-AI_CAMERA_ID=<registered-camera-id>
+AI_MAX_CONCURRENT_CAMERAS=1
+AI_CAMERA_DISCOVERY_INTERVAL_SECONDS=5
 AI_WORKER_CPUS=1.0
 AI_WORKER_MEMORY=2g
 AI_OUTPUT_ROOT=/var/lib/deepgu-ai/runs
@@ -143,6 +144,12 @@ SLOWFAST_CANDIDATE=motion-cpu-v1
 The worker never stores a long-lived MediaMTX read token. On every RTMP
 reconnection it sends an HMAC-signed request to the backend, receives a fresh
 camera-scoped 15-minute token, and omits the token from its logs.
+
+The worker also polls an HMAC-protected backend endpoint for cameras whose
+stream status is `RUNNING`. It starts and stops per-camera analysis threads
+automatically, so registering a camera does not require editing the server
+environment. `AI_MAX_CONCURRENT_CAMERAS` limits CPU usage when several cameras
+are streaming at once.
 
 Only when `BEDROCK_ENABLED=true`, the backend EC2 instance role needs
 `bedrock:InvokeModel` for:

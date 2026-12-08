@@ -47,6 +47,14 @@ class AiStreamTokenResponse(BaseModel):
     path: str
 
 
+class AiCameraItem(BaseModel):
+    camera_id: str
+
+
+class AiCameraListResponse(BaseModel):
+    cameras: list[AiCameraItem]
+
+
 class StreamCallbackRequest(BaseModel):
     camera_id: str
     status: str

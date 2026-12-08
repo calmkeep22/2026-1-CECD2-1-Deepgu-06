@@ -9,11 +9,18 @@ from app.core.broadcaster import broadcast as broadcast_event
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import AppException
+from app.core.enums import CameraStatus
 from app.core.internal_auth import verify_internal_request
 from app.core.media_token import create_media_read_token
 from app.models.camera import Camera
 from app.schemas.event import EventCreateRequest, EventItem
-from app.schemas.stream import AiStreamTokenRequest, AiStreamTokenResponse, StreamCallbackRequest
+from app.schemas.stream import (
+    AiCameraItem,
+    AiCameraListResponse,
+    AiStreamTokenRequest,
+    AiStreamTokenResponse,
+    StreamCallbackRequest,
+)
 from app.services.event_service import EventService
 from app.services.event_payload_parser import EventIngestionCommand, parse_event_payload
 from app.services.stream_service import StreamService
@@ -25,6 +32,24 @@ router = APIRouter(prefix="/internal", tags=["internal"])
 
 async def require_callback_secret(request: Request) -> None:
     await verify_internal_request(request)
+
+
+@router.get("/ai/cameras")
+def list_ai_cameras(
+    db: Session = Depends(get_db),
+    _: None = Depends(require_callback_secret),
+):
+    cameras = (
+        db.query(Camera)
+        .filter(Camera.active.is_(True), Camera.status == CameraStatus.RUNNING.value)
+        .order_by(Camera.id)
+        .all()
+    )
+    return success_response(
+        AiCameraListResponse(
+            cameras=[AiCameraItem(camera_id=camera.camera_id) for camera in cameras]
+        ).model_dump()
+    )
 
 
 @router.post("/ai/stream-token")

@@ -6,6 +6,25 @@ from unittest.mock import MagicMock
 from app.api import internal as internal_api
 
 
+def test_ai_camera_list_returns_only_query_results(client, db, monkeypatch):
+    monkeypatch.setattr(internal_api.settings, "callback_secret", "test-callback-secret")
+    db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [
+        SimpleNamespace(camera_id="camera-01"),
+        SimpleNamespace(camera_id="camera-02"),
+    ]
+
+    response = client.get(
+        "/internal/ai/cameras",
+        headers={"X-Callback-Secret": "test-callback-secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["cameras"] == [
+        {"camera_id": "camera-01"},
+        {"camera_id": "camera-02"},
+    ]
+
+
 def test_ai_stream_token_issues_short_lived_camera_token(client, db, monkeypatch):
     monkeypatch.setattr(internal_api.settings, "callback_secret", "test-callback-secret")
     camera = SimpleNamespace(camera_id="camera-01", stream_key="stream-01", active=True)

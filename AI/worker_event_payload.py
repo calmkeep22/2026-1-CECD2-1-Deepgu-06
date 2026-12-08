@@ -41,6 +41,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
@@ -66,6 +67,7 @@ from utils.video import save_video
 
 EVENT_PAYLOAD_API = os.getenv("EVENT_PAYLOAD_API", "").strip()
 STREAM_TOKEN_API = os.getenv("STREAM_TOKEN_API", "").strip()
+CAMERA_DISCOVERY_API = os.getenv("CAMERA_DISCOVERY_API", "").strip()
 AI_MEDIA_RTMP_BASE_URL = os.getenv("AI_MEDIA_RTMP_BASE_URL", "").rstrip("/")
 CALLBACK_SECRET = os.getenv("CALLBACK_SECRET", "").strip()
 PUBLIC_MEDIA_BASE_URL = os.getenv("PUBLIC_MEDIA_BASE_URL", "").rstrip("/")
@@ -88,6 +90,8 @@ DEBUG_SCORE_LOG = os.getenv("DEBUG_SCORE_LOG", "1").lower() not in {"0", "false"
 # [수정] 버퍼 스니펫을 저장해서 실제 수신 영상 확인용 디버그 옵션
 DEBUG_SAVE_SNIPPET_DIR = os.getenv("DEBUG_SAVE_SNIPPET_DIR", "")
 KEEP_RUN_ARTIFACTS = os.getenv("AI_KEEP_RUN_ARTIFACTS", "0").lower() in {"1", "true", "yes"}
+MAX_CONCURRENT_CAMERAS = max(1, int(os.getenv("AI_MAX_CONCURRENT_CAMERAS", "1")))
+CAMERA_DISCOVERY_INTERVAL_SEC = max(1.0, float(os.getenv("AI_CAMERA_DISCOVERY_INTERVAL_SECONDS", "5")))
 
 
 def _redact_url(value: str) -> str:
@@ -111,6 +115,22 @@ def _request_stream_url(camera_id: str) -> str:
     stream_key = quote(str(data["stream_key"]), safe="")
     token = quote(str(data["token"]), safe="")
     return f"{AI_MEDIA_RTMP_BASE_URL}/live/{stream_key}?token={token}"
+
+
+def _request_active_camera_ids() -> List[str]:
+    if not CAMERA_DISCOVERY_API:
+        raise RuntimeError("CAMERA_DISCOVERY_API is required")
+    if not CALLBACK_SECRET:
+        raise RuntimeError("CALLBACK_SECRET is not configured")
+
+    request = requests.Request("GET", CAMERA_DISCOVERY_API)
+    prepared = request.prepare()
+    sign_prepared_request(prepared, CALLBACK_SECRET)
+    with requests.Session() as session:
+        response = session.send(prepared, timeout=10)
+    response.raise_for_status()
+    cameras = response.json()["data"]["cameras"]
+    return [str(camera["camera_id"]) for camera in cameras]
 
 
 def _now_utc():
@@ -445,23 +465,30 @@ def _warmup_vlm(config):
         traceback.print_exc()
 
 
-def run_stream(stream_url: Optional[str], camera_id: str, cctv_id: Optional[int], stream_id: Optional[str]):
+def run_stream(
+    stream_url: Optional[str],
+    camera_id: str,
+    cctv_id: Optional[int],
+    stream_id: Optional[str],
+    stop_event: Optional[threading.Event] = None,
+):
+    stop_event = stop_event or threading.Event()
     config = _load_runtime_config(cctv_id=cctv_id, stream_id=stream_id or camera_id)
     _warmup_vlm(config)
     sent_cache: Dict[Tuple[str, int], datetime] = {}
 
-    while True:
+    while not stop_event.is_set():
         try:
             current_stream_url = stream_url or _request_stream_url(camera_id)
         except Exception as exc:
             print(f"[worker_event_payload] stream token failed: {exc}; retry in {RECONNECT_SEC}s")
-            time.sleep(RECONNECT_SEC)
+            stop_event.wait(RECONNECT_SEC)
             continue
         print(f"[worker_event_payload] connecting: {_redact_url(current_stream_url)}")
         cap = cv2.VideoCapture(current_stream_url)
         if not cap.isOpened():
             print(f"[worker_event_payload] open failed, retry in {RECONNECT_SEC}s")
-            time.sleep(RECONNECT_SEC)
+            stop_event.wait(RECONNECT_SEC)
             continue
 
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
@@ -477,7 +504,7 @@ def run_stream(stream_url: Optional[str], camera_id: str, cctv_id: Optional[int]
         ts_buf = deque(maxlen=max_buffer)
         frame_count = 0
 
-        while True:
+        while not stop_event.is_set():
             ok, frame = cap.read()
             if not ok:
                 print("[worker_event_payload] stream disconnected, reconnecting...")
@@ -552,20 +579,77 @@ def run_stream(stream_url: Optional[str], camera_id: str, cctv_id: Optional[int]
                     shutil.rmtree(run_output_dir, ignore_errors=True)
 
         cap.release()
-        time.sleep(RECONNECT_SEC)
+        stop_event.wait(RECONNECT_SEC)
+
+
+def run_supervisor():
+    workers: Dict[str, Tuple[threading.Thread, threading.Event]] = {}
+    print(
+        "[worker_event_payload] camera discovery enabled "
+        f"max_concurrent={MAX_CONCURRENT_CAMERAS}"
+    )
+
+    while True:
+        for camera_id, (thread, _) in list(workers.items()):
+            if not thread.is_alive():
+                workers.pop(camera_id, None)
+
+        try:
+            active_ids = list(dict.fromkeys(_request_active_camera_ids()))
+        except Exception as exc:
+            print(
+                f"[worker_event_payload] camera discovery failed: {exc}; "
+                f"retry in {CAMERA_DISCOVERY_INTERVAL_SEC}s"
+            )
+            time.sleep(CAMERA_DISCOVERY_INTERVAL_SEC)
+            continue
+
+        active_set = set(active_ids)
+        for camera_id, (thread, stop_event) in list(workers.items()):
+            if camera_id not in active_set:
+                print(f"[worker_event_payload] stopping camera={camera_id}")
+                stop_event.set()
+                thread.join(timeout=1)
+                if not thread.is_alive():
+                    workers.pop(camera_id, None)
+
+        for camera_id in active_ids:
+            if camera_id in workers or len(workers) >= MAX_CONCURRENT_CAMERAS:
+                continue
+            stop_event = threading.Event()
+            thread = threading.Thread(
+                target=run_stream,
+                kwargs={
+                    "stream_url": None,
+                    "camera_id": camera_id,
+                    "cctv_id": None,
+                    "stream_id": camera_id,
+                    "stop_event": stop_event,
+                },
+                name=f"camera-{camera_id}",
+                daemon=True,
+            )
+            workers[camera_id] = (thread, stop_event)
+            print(f"[worker_event_payload] starting camera={camera_id}")
+            thread.start()
+
+        time.sleep(CAMERA_DISCOVERY_INTERVAL_SEC)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--stream", default=None)
-    parser.add_argument("--camera-id", required=True)
+    parser.add_argument("--camera-id", default=None)
     parser.add_argument("--cctv-id", type=int, default=None)
     parser.add_argument("--stream-id", default=None)
     args = parser.parse_args()
 
-    run_stream(
-        stream_url=args.stream,
-        camera_id=args.camera_id,
-        cctv_id=args.cctv_id,
-        stream_id=args.stream_id,
-    )
+    if args.camera_id:
+        run_stream(
+            stream_url=args.stream,
+            camera_id=args.camera_id,
+            cctv_id=args.cctv_id,
+            stream_id=args.stream_id,
+        )
+    else:
+        run_supervisor()

@@ -17,7 +17,7 @@ for required in "$ENV_FILE" "$BACKEND_IMAGE_ENV_FILE"; do
   fi
 done
 
-for key in AI_MEDIA_RTMP_BASE_URL AI_CAMERA_ID; do
+for key in AI_MEDIA_RTMP_BASE_URL; do
   if ! grep -Eq "^${key}=.+" "$ENV_FILE"; then
     echo "Missing $key in $ENV_FILE" >&2
     exit 1

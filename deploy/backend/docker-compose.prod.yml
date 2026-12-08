@@ -28,13 +28,9 @@ services:
     environment:
       EVENT_PAYLOAD_API: http://backend:8000/internal/event-payloads
       STREAM_TOKEN_API: http://backend:8000/internal/ai/stream-token
+      CAMERA_DISCOVERY_API: http://backend:8000/internal/ai/cameras
       SLOWFAST_CONFIG: /app/slowfast/configs/production_motion_bedrock.yaml
       AI_OUTPUT_ROOT: /var/lib/deepgu-ai/runs
-    command:
-      - --camera-id
-      - ${AI_CAMERA_ID:-ai-profile-not-configured}
-      - --stream-id
-      - ${AI_CAMERA_ID:-ai-profile-not-configured}
     restart: unless-stopped
     depends_on:
       backend:

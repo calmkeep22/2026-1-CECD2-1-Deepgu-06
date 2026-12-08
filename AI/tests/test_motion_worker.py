@@ -154,6 +154,37 @@ class MotionWorkerTests(unittest.TestCase):
             "rtmp://media/live/camera",
         )
 
+    def test_camera_discovery_uses_signed_internal_request(self):
+        import worker_event_payload
+
+        response = mock.MagicMock()
+        response.json.return_value = {
+            "data": {
+                "cameras": [
+                    {"camera_id": "camera-01"},
+                    {"camera_id": "camera-02"},
+                ]
+            }
+        }
+        session = mock.MagicMock()
+        session.__enter__.return_value.send.return_value = response
+
+        with (
+            mock.patch.object(
+                worker_event_payload,
+                "CAMERA_DISCOVERY_API",
+                "http://backend/internal/ai/cameras",
+            ),
+            mock.patch.object(worker_event_payload, "CALLBACK_SECRET", "shared-secret"),
+            mock.patch.object(worker_event_payload.requests, "Session", return_value=session),
+        ):
+            camera_ids = worker_event_payload._request_active_camera_ids()
+
+        self.assertEqual(camera_ids, ["camera-01", "camera-02"])
+        prepared = session.__enter__.return_value.send.call_args.args[0]
+        self.assertEqual(prepared.method, "GET")
+        self.assertEqual(len(prepared.headers["X-Internal-Signature"]), 64)
+
 
 if __name__ == "__main__":
     unittest.main()
