@@ -532,7 +532,6 @@ def run_stream(
             temp_video = _save_temp_clip(snippet_frames, fps)
             # [수정] DEBUG_SAVE_SNIPPET_DIR 설정 시 버퍼 스니펫을 지정 폴더에 복사 저장
             if DEBUG_SAVE_SNIPPET_DIR:
-                import shutil
                 Path(DEBUG_SAVE_SNIPPET_DIR).mkdir(parents=True, exist_ok=True)
                 stamp = snippet_started_at.strftime("%Y%m%dT%H%M%S")
                 shutil.copy(temp_video, str(Path(DEBUG_SAVE_SNIPPET_DIR) / f"snippet_{stamp}.mp4"))

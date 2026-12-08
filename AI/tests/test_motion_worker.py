@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -184,6 +185,47 @@ class MotionWorkerTests(unittest.TestCase):
         prepared = session.__enter__.return_value.send.call_args.args[0]
         self.assertEqual(prepared.method, "GET")
         self.assertEqual(len(prepared.headers["X-Internal-Signature"]), 64)
+
+    def test_stream_cleanup_works_when_debug_snippets_are_disabled(self):
+        import worker_event_payload
+
+        frame = np.zeros((8, 8, 3), dtype=np.uint8)
+        capture = mock.MagicMock()
+        capture.isOpened.return_value = True
+        capture.get.return_value = 1.0
+        capture.read.return_value = (True, frame)
+        stop_event = mock.MagicMock()
+        stop_event.is_set.side_effect = [False, False, True, True]
+
+        with tempfile.TemporaryDirectory() as temp_root:
+            clip_path = Path(temp_root) / "clip.mp4"
+            clip_path.write_bytes(b"clip")
+            output_dir = Path(temp_root) / "run"
+            output_dir.mkdir()
+            result = {
+                "output_dir": str(output_dir),
+                "event_payload": {"events": []},
+            }
+
+            with (
+                mock.patch.object(worker_event_payload, "DEBUG_SAVE_SNIPPET_DIR", ""),
+                mock.patch.object(worker_event_payload, "KEEP_RUN_ARTIFACTS", False),
+                mock.patch.object(worker_event_payload, "_load_runtime_config", return_value={}),
+                mock.patch.object(worker_event_payload, "_warmup_vlm"),
+                mock.patch.object(worker_event_payload, "_request_stream_url", return_value="rtmp://media/live/test"),
+                mock.patch.object(worker_event_payload.cv2, "VideoCapture", return_value=capture),
+                mock.patch.object(worker_event_payload, "_estimate_stride_frames", return_value=1),
+                mock.patch.object(worker_event_payload, "_estimate_buffer_frames", return_value=1),
+                mock.patch.object(worker_event_payload, "_minimum_ready_frames", return_value=1),
+                mock.patch.object(worker_event_payload, "_save_temp_clip", return_value=str(clip_path)),
+                mock.patch.object(worker_event_payload, "run_single_video_pipeline", return_value=result),
+                mock.patch.object(worker_event_payload, "_log_score_summary"),
+                mock.patch.object(worker_event_payload, "_absolutize_events", return_value={"events": []}),
+                mock.patch.object(worker_event_payload, "_filter_new_events", return_value={"events": []}),
+            ):
+                worker_event_payload.run_stream(None, "camera-01", None, None, stop_event)
+
+            self.assertFalse(output_dir.exists())
 
 
 if __name__ == "__main__":
