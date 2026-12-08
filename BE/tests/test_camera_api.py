@@ -110,5 +110,5 @@ def test_unassigned_user_cannot_read_camera(client, db, normal_user, monkeypatch
 
     response = client.get("/api/cameras/camera-01")
 
-    assert response.status_code == 403
-    assert response.json()["error"]["code"] == "ACCESS_DENIED"
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "CAMERA_NOT_FOUND"

@@ -29,12 +29,20 @@ const UsersPage = () => {
     finally { setLoading(false); }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    Promise.all([getUsers(), getCameras()])
+      .then(([loadedUsers, loadedCameras]) => {
+        setUsers(loadedUsers);
+        setCameras(loadedCameras);
+      })
+      .catch(console.error)
+      .finally(() => setLoading(false));
+  }, []);
 
   const handleApprove = async (user: User) => {
     setActionLoading(true);
     try { await approveUser(user.id); await load(); }
-    catch (e: any) { alert(getApiErrorMessage(e, "승인 실패")); }
+    catch (e: unknown) { alert(getApiErrorMessage(e, "승인 실패")); }
     finally { setActionLoading(false); }
   };
 
@@ -42,7 +50,7 @@ const UsersPage = () => {
     if (!confirm(`"${user.name}" 사용자를 삭제하시겠습니까?`)) return;
     setActionLoading(true);
     try { await deleteUser(user.id); setSelected(null); await load(); }
-    catch (e: any) { alert(getApiErrorMessage(e, "삭제 실패")); }
+    catch (e: unknown) { alert(getApiErrorMessage(e, "삭제 실패")); }
     finally { setActionLoading(false); }
   };
 
@@ -65,7 +73,7 @@ const UsersPage = () => {
       await assignCamera(camId, selected.id);
       await loadAssignedCameras(selected);
     }
-    catch (e: any) { alert(getApiErrorMessage(e, "할당 실패")); }
+    catch (e: unknown) { alert(getApiErrorMessage(e, "할당 실패")); }
     finally { setAssigningCam(""); }
   };
 
@@ -75,7 +83,7 @@ const UsersPage = () => {
       await unassignCamera(camId, selected.id);
       await loadAssignedCameras(selected);
     }
-    catch (e: any) { alert(getApiErrorMessage(e, "해제 실패")); }
+    catch (e: unknown) { alert(getApiErrorMessage(e, "해제 실패")); }
   };
 
   const filtered = users.filter(u =>

@@ -40,16 +40,22 @@ class StreamCallbackRequest(BaseModel):
     camera_id: str
     status: str
     hls_url: str | None = None
+    operation_id: str | None = None
+    operation_version: int | None = None
 
 
 class MediaStartRequest(BaseModel):
     camera_id: str
     stream_key: str
     callback_url: str = ""
+    operation_id: str = ""
+    operation_version: int = 0
 
 
 class MediaStopRequest(BaseModel):
     camera_id: str
+    operation_id: str = ""
+    operation_version: int = 0
 
 
 class MediaStartData(BaseModel):

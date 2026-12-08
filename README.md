@@ -15,8 +15,10 @@
 |------|-------------|-----------|
 | HLS 기반 재생의 약 8초 지연 | WebRTC 우선 재생, 장애 시 HLS fallback | 브라우저 TTFF·RTT·loss·jitter CSV |
 | H.264 B-frame으로 WebRTC 세션 종료 | FFprobe 사전 검사 후 Baseline, `bf=0` 자동 변환 | 미디어 단위 테스트 및 MediaMTX 세션 로그 |
-| DB와 MediaMTX의 스트림 상태 불일치 | online/offline 훅 즉시 반영 + 느린 폴링 보정 | callback·상태 전이 테스트 |
+| DB 저장과 미디어 요청 사이의 유실·역전 | 버전이 있는 transactional outbox + 멱등 명령 + 훅/폴링 보정 | outbox·callback·상태 전이 테스트 |
 | 익명 publish/read 허용 | 카메라별 publish 토큰과 사용자별 단기 read 토큰 분리 | 익명 HLS 401, 인증 HLS 200 스모크 테스트 |
+| JWT URL 노출과 재연결 이벤트 유실 | Redis 일회용 SSE ticket + Redis Streams cursor replay | ticket 재사용·이벤트 replay 테스트 |
+| 내부 API 위조·재전송 | 본문·경로를 포함한 HMAC 서명 + timestamp + 일회용 nonce | 서명 변조·replay 검사 |
 | 수동 배포와 런타임 설정 노출 | GitHub OIDC → ECR → SSM 배포, 비밀값은 EC2에만 저장 | main 배포 워크플로와 운영 `/ready` 검사 |
 
 
@@ -89,7 +91,9 @@ Supervision : motion proxy gtscore (frame-level annotation 대용)
 | **카메라 관리** | CCTV 카메라 등록·수정·삭제 및 상태 관리 |
 | **저지연 스트리밍** | WebRTC 우선 재생, 연결 실패 시 HLS 자동 전환 |
 | **미디어 접근 제어** | 카메라별 송출 토큰, 사용자·경로별 단기 시청 토큰 |
-| **스트림 상태 보정** | MediaMTX 훅과 폴링을 결합한 상태 동기화 및 세션 이력 |
+| **스트림 명령 신뢰성** | transactional outbox, 지수 backoff, dead 상태 격리, operation version으로 늦은 응답 차단 |
+| **스트림 상태 보정** | MediaMTX 훅·콜백 재시도·폴링을 결합한 최종 상태 일치 및 세션 이력 |
+| **이벤트 재연결 복구** | Redis Streams 이벤트 ID를 이용해 SSE 재연결 시 누락 구간 replay |
 | **이상행동 탐지** | TSM 기반 1차 필터링 → VLM(InternVL2-8B) 정밀 분석 |
 | **운영 자동화** | GitHub OIDC 기반 배포와 배포 후 실제 사용자 흐름 검증 |
 
@@ -102,7 +106,7 @@ flowchart LR
     Viewer[관제 사용자] -->|HTTPS| FE[Vercel React]
     FE -->|로그인 JWT / REST| BE[Backend EC2<br/>Caddy + FastAPI]
     BE --> DB[(MySQL)]
-    BE -->|사설 IP · idempotent start/stop| MA[Media API]
+    BE -->|사설 IP · HMAC · outbox command| MA[Media API]
 
     Camera[OBS / CCTV] -->|RTMP + path-scoped publish token| MTX[Media EC2<br/>MediaMTX]
     FE -->|WHEP signaling + read token| MTX
@@ -121,10 +125,12 @@ flowchart LR
 
 ### 인증 경계
 
+- access JWT는 브라우저 메모리에만 보관하고, 회전형 refresh token은 HttpOnly·Secure 쿠키로 제한한다.
 - 로그인 JWT와 미디어 토큰의 서명 키·용도를 분리한다.
 - read 토큰은 15분 동안 지정된 `live/<stream-key>`의 `read`만 허용한다.
 - publish 토큰은 지정된 카메라 경로의 `publish`만 허용하며 기본 30일 후 만료된다.
 - MediaMTX API·metrics 포트는 Docker/호스트 내부에만 노출한다.
+- Backend↔Media와 AI/Media→Backend 내부 요청은 body hash·method·path·timestamp·nonce를 HMAC으로 서명하고 재전송을 거부한다.
 - DB·JWT·callback 비밀값은 GitHub가 아니라 각 EC2의 `.env.production`에 보관한다.
 
 ### 기술 스택
@@ -375,6 +381,10 @@ MEDIA_RTMP_BASE_URL=rtmp://localhost:1935
 | POST | `/api/cameras/{camera_id}/media-token` | 사용자 권한 기반 단기 시청 토큰 발급 |
 | POST | `/api/cameras/{camera_id}/publish-token` | 관리자용 카메라 송출 토큰 발급 |
 | POST | `/api/auth/demo` | 제한된 포트폴리오 체험 세션 발급 |
+| POST | `/api/auth/refresh` | HttpOnly refresh token 회전 및 access token 재발급 |
+| POST | `/api/auth/logout` | access/refresh 세션 폐기 |
+| GET | `/api/audit-logs` | 관리자용 감사 로그 조회 |
+| GET | `/api/ops/summary` | 관리자용 outbox 실패·로그인 실패 요약 |
 | GET | `/health` | 생존 확인 |
 | GET | `/ready` | 준비 확인 (DB 연결 체크) |
 
@@ -385,8 +395,11 @@ MEDIA_RTMP_BASE_URL=rtmp://localhost:1935
 - **서비스 레이어**: 모든 비즈니스 로직은 `*_service.py`에 위치, API 핸들러는 파싱·위임만 담당
 - **의존성 주입**: DB 세션은 FastAPI `Depends(get_db)`로 주입
 - **상태 머신**: `CameraStatus` / `StreamSessionStatus` enum으로 상태 전이 제어
-- **보상 트랜잭션**: DB 저장 실패 시 미디어 서버 중지로 상태 불일치 방지
-- **상태 reconciliation**: MediaMTX 훅으로 즉시 반영하고 폴링으로 누락 상태 보정
+- **Transactional outbox**: 원하는 상태와 미디어 명령을 같은 DB 트랜잭션으로 저장하고 별도 워커가 최소 한 번 전달
+- **명령 멱등성·순서 보장**: operation ID/version으로 중복 실행과 늦게 도착한 start가 최신 stop을 덮는 문제 방지
+- **실패 격리**: 제한된 지수 backoff 이후 `DEAD`로 격리하고 관리자 운영 요약에서 확인
+- **상태 reconciliation**: MediaMTX 훅으로 즉시 반영하고 콜백 재시도·느린 폴링으로 누락 상태 보정
+- **Append-only 감사 기록**: 인증·권한·카메라·스트림·이벤트 변경을 요청 ID와 함께 기록하고 DB trigger로 수정·삭제 차단
 - **최소 권한 미디어 토큰**: action·path·만료 시간을 검증해 read와 publish 권한 분리
 - **배포 검증**: 컨테이너 health check 이후 데모 로그인부터 인증 HLS까지 E2E smoke 수행
 

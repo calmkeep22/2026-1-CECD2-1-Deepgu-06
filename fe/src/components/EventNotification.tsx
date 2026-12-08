@@ -26,6 +26,7 @@ const EventNotification = ({ cameraId }: Props) => {
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let retryAttempt = 0;
     let disposed = false;
+    const cursorKey = `deepgu:last-event-id:${cameraId}`;
 
     const scheduleReconnect = () => {
       if (disposed || retryTimer) return;
@@ -45,13 +46,18 @@ const EventNotification = ({ cameraId }: Props) => {
         if (disposed) return;
 
         const ticket = response.data.data.ticket as string;
+        const lastEventId = sessionStorage.getItem(cursorKey);
+        const cursorQuery = lastEventId
+          ? `&last_event_id=${encodeURIComponent(lastEventId)}`
+          : "";
         eventSource = new EventSource(
-          `${apiBase}/api/events/stream?ticket=${encodeURIComponent(ticket)}`,
+          `${apiBase}/api/events/stream?ticket=${encodeURIComponent(ticket)}${cursorQuery}`,
         );
         eventSource.onopen = () => {
           retryAttempt = 0;
         };
         eventSource.onmessage = (e) => {
+          if (e.lastEventId) sessionStorage.setItem(cursorKey, e.lastEventId);
           const data = JSON.parse(e.data);
           const note: Notification = { id: ++_id, ...data };
           setNotifications((prev) => [...prev, note]);

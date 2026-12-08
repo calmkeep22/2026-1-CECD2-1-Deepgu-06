@@ -1,7 +1,8 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.core.internal_auth import verify_internal_request
 from app.core.common import ApiResponse
 from app.services.hls_service import (
     get_stream_status,
@@ -16,12 +17,23 @@ from app.services.demo_publisher_service import (
     stop_demo_publisher,
 )
 
-router = APIRouter(prefix="/streams", tags=["streams"])
+router = APIRouter(
+    prefix="/streams",
+    tags=["streams"],
+    dependencies=[Depends(verify_internal_request)],
+)
 
 
 class StartStreamRequest(BaseModel):
     stream_key: str = Field(..., description="RTMP stream key")
     callback_url: str = Field(default="", description="BE callback URL for status changes")
+    operation_id: str = ""
+    operation_version: int = 0
+
+
+class StopStreamRequest(BaseModel):
+    operation_id: str = ""
+    operation_version: int = 0
 
 
 @router.post("/{camera_id}/start", response_model=ApiResponse[dict])
@@ -38,11 +50,17 @@ def start_stream(camera_id: str, request: StartStreamRequest):
             f"{request.stream_key}"
         )
 
-        data = start_hls_stream(
-            camera_id=camera_id,
-            input_url=input_url,
-            callback_url=request.callback_url,
-        )
+        start_kwargs = {
+            "camera_id": camera_id,
+            "input_url": input_url,
+            "callback_url": request.callback_url,
+        }
+        if request.operation_id or request.operation_version:
+            start_kwargs.update(
+                operation_id=request.operation_id,
+                operation_version=request.operation_version,
+            )
+        data = start_hls_stream(**start_kwargs)
 
         if demo_managed:
             try:
@@ -62,10 +80,18 @@ def start_stream(camera_id: str, request: StartStreamRequest):
 
 
 @router.post("/{camera_id}/stop", response_model=ApiResponse[dict])
-def stop_stream(camera_id: str):
+def stop_stream(camera_id: str, request: StopStreamRequest | None = None):
     try:
         stop_demo_publisher(camera_id)
-        data = stop_hls_stream(camera_id)
+        request = request or StopStreamRequest()
+        if request.operation_id or request.operation_version:
+            data = stop_hls_stream(
+                camera_id,
+                operation_id=request.operation_id,
+                operation_version=request.operation_version,
+            )
+        else:
+            data = stop_hls_stream(camera_id)
         return ApiResponse(success=True, data=data)
 
     except ValueError as e:

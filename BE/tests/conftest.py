@@ -1,4 +1,6 @@
 import os
+import asyncio
+import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -6,11 +8,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+
 os.environ.setdefault("DB_HOST", "127.0.0.1")
 os.environ.setdefault("DB_PORT", "3307")
 os.environ.setdefault("DB_NAME", "deepgu_test")
 os.environ.setdefault("DB_USER", "deepgu_test")
 os.environ.setdefault("DB_PASSWORD", "deepgu_test_password")
+os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret")
 os.environ.setdefault("CALLBACK_SECRET", "test-callback-secret")
 os.environ.setdefault("MEDIA_TOKEN_SECRET", "test-media-token-secret")

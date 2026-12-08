@@ -3,11 +3,13 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import require_admin
 from app.core.database import get_db
+from app.core.exceptions import AppException
 from app.models.camera import Camera
 from app.models.camera_assignment import CameraAssignment
 from app.models.user import User
 from app.schemas.user import AssignCameraRequest, UserResponse
 from app.services.user_service import UserService
+from app.services.audit_service import add_audit_log
 from app.utils.response import success_response
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -27,10 +29,12 @@ def get_users(
 def approve_user(
     userId: int,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ):
     service = UserService(db)
     user = service.approve(userId)
+    add_audit_log(db, action="USER_APPROVE", result="SUCCESS", actor_user_id=admin.id, target_type="USER", target_id=userId)
+    db.commit()
     return success_response(data=UserResponse.model_validate(user))
 
 
@@ -38,10 +42,14 @@ def approve_user(
 def delete_user(
     userId: int,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ):
+    if userId == admin.id:
+        raise AppException(409, "CANNOT_DELETE_SELF", "현재 관리자 계정은 삭제할 수 없습니다.")
     service = UserService(db)
     service.delete(userId)
+    add_audit_log(db, action="USER_DELETE", result="SUCCESS", actor_user_id=admin.id, target_type="USER", target_id=userId)
+    db.commit()
     return success_response(data={"userId": userId, "deleted": True})
 
 
@@ -50,10 +58,12 @@ def assign_camera(
     cameraId: str,
     payload: AssignCameraRequest,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ):
     service = UserService(db)
     service.assign_camera(cameraId, payload.user_id)
+    add_audit_log(db, action="CAMERA_ASSIGN", result="SUCCESS", actor_user_id=admin.id, target_type="CAMERA", target_id=cameraId, detail={"user_id": payload.user_id})
+    db.commit()
     return success_response(data={"cameraId": cameraId, "userId": payload.user_id, "assigned": True})
 
 
@@ -62,10 +72,12 @@ def unassign_camera(
     cameraId: str,
     userId: int,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ):
     service = UserService(db)
     service.unassign_camera(cameraId, userId)
+    add_audit_log(db, action="CAMERA_UNASSIGN", result="SUCCESS", actor_user_id=admin.id, target_type="CAMERA", target_id=cameraId, detail={"user_id": userId})
+    db.commit()
     return success_response(data={"cameraId": cameraId, "userId": userId, "unassigned": True})
 
 

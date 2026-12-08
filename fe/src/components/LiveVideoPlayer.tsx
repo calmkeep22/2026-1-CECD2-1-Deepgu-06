@@ -76,8 +76,11 @@ const Playback = ({ hlsUrl, mediaServerUrl, whepUrl, mediaToken, diagnostics }: 
 };
 
 const LiveVideoPlayer = ({ cameraId, hlsUrl, mediaServerUrl, webrtcBaseUrl = "", diagnostics = false }: Props) => {
-  const [mediaToken, setMediaToken] = useState<string | null>(null);
-  const [tokenError, setTokenError] = useState(false);
+  const [tokenState, setTokenState] = useState<{
+    cameraId: string;
+    token: string | null;
+    error: boolean;
+  }>({ cameraId, token: null, error: false });
 
   useEffect(() => {
     let cancelled = false;
@@ -87,20 +90,17 @@ const LiveVideoPlayer = ({ cameraId, hlsUrl, mediaServerUrl, webrtcBaseUrl = "",
       try {
         const issued = await getMediaToken(cameraId);
         if (cancelled) return;
-        setMediaToken(issued.token);
-        setTokenError(false);
+        setTokenState({ cameraId, token: issued.token, error: false });
         const expiresAt = new Date(issued.expires_at).getTime();
         const refreshIn = Math.max(30_000, expiresAt - Date.now() - 120_000);
         refreshTimer = window.setTimeout(refresh, refreshIn);
       } catch (error) {
         if (cancelled) return;
         console.error("media token issuance failed", error);
-        setTokenError(true);
+        setTokenState({ cameraId, token: null, error: true });
       }
     };
 
-    setMediaToken(null);
-    setTokenError(false);
     void refresh();
     return () => {
       cancelled = true;
@@ -108,16 +108,20 @@ const LiveVideoPlayer = ({ cameraId, hlsUrl, mediaServerUrl, webrtcBaseUrl = "",
     };
   }, [cameraId]);
 
+  const currentTokenState = tokenState.cameraId === cameraId
+    ? tokenState
+    : { cameraId, token: null, error: false };
+
   const whepUrl = useMemo(() => {
     const streamName = getStreamName(hlsUrl);
     if (!webrtcBaseUrl || !streamName) return null;
     return `${webrtcBaseUrl.replace(/\/$/, "")}/live/${encodeURIComponent(streamName)}/whep`;
   }, [hlsUrl, webrtcBaseUrl]);
 
-  if (tokenError) {
+  if (currentTokenState.error) {
     return <div style={{ color: "rgba(255,255,255,.7)" }}>영상 접근 권한을 확인할 수 없습니다.</div>;
   }
-  if (!mediaToken) {
+  if (!currentTokenState.token) {
     return <div style={{ color: "rgba(255,255,255,.7)" }}>영상 접근 권한 확인 중...</div>;
   }
 
@@ -127,7 +131,7 @@ const LiveVideoPlayer = ({ cameraId, hlsUrl, mediaServerUrl, webrtcBaseUrl = "",
       hlsUrl={hlsUrl}
       mediaServerUrl={mediaServerUrl}
       whepUrl={whepUrl}
-      mediaToken={mediaToken}
+      mediaToken={currentTokenState.token}
       diagnostics={diagnostics}
     />
   );

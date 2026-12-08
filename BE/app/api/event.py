@@ -23,6 +23,7 @@ from app.schemas.event import (
 )
 from app.services.camera_access_policy import CameraAccessPolicy
 from app.services.event_service import EventService
+from app.services.audit_service import add_audit_log
 from app.utils.response import success_response
 
 router = APIRouter(prefix="/api/events", tags=["events"])
@@ -36,7 +37,7 @@ def _check_camera_access(access_policy: CameraAccessPolicy, camera_id: str) -> N
     if not camera:
         raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
     if not access_policy.can_access(camera):
-        raise AppException(status_code=403, code="ACCESS_DENIED", message="접근 권한이 없습니다.")
+        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
 
 
 @router.post("/stream-ticket", response_model=dict)
@@ -58,6 +59,7 @@ def create_event_stream_ticket(
 @router.get("/stream")
 async def event_stream(
     ticket: str = Query(...),
+    last_event_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
     claims = consume_sse_ticket(ticket)
@@ -69,8 +71,11 @@ async def event_stream(
     async def generator():
         try:
             async with asyncio.timeout(settings.sse_connection_max_seconds):
-                async for event in subscribe(claims.camera_id):
-                    yield {"data": json.dumps(event, ensure_ascii=False)}
+                async for event_id, event in subscribe(claims.camera_id, last_event_id):
+                    yield {
+                        "id": event_id,
+                        "data": json.dumps(event, ensure_ascii=False),
+                    }
         except TimeoutError:
             return
     return EventSourceResponse(generator())
@@ -87,7 +92,7 @@ def list_events(
 ):
     allowed = CameraAccessPolicy(db, current_user).get_allowed_camera_ids()
     if camera_id and allowed is not None and camera_id not in allowed:
-        raise AppException(status_code=403, code="ACCESS_DENIED", message="접근 권한이 없습니다.")
+        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
     items, total = EventService.list_events(
         db, page=page, size=size, status=status, camera_id=camera_id, allowed_camera_ids=allowed
     )
@@ -130,10 +135,12 @@ def update_event_status(
     event_id: int,
     payload: EventStatusUpdateRequest,
     db: Session = Depends(get_db),
-    _=Depends(require_admin),
+    admin: User = Depends(require_admin),
 ):
     event = EventService.get(db, event_id)
     if not event:
         raise AppException(status_code=404, code="EVENT_NOT_FOUND", message="이벤트를 찾을 수 없습니다.")
     updated = EventService.update_status(db, event, payload.status)
+    add_audit_log(db, action="EVENT_STATUS_UPDATE", result="SUCCESS", actor_user_id=admin.id, target_type="EVENT", target_id=event_id, detail={"status": payload.status})
+    db.commit()
     return success_response(EventItem.model_validate(updated).model_dump())

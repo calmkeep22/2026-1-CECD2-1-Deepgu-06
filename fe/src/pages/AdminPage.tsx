@@ -47,7 +47,7 @@ const AdminPage = () => {
       setCameras((prev) => [...prev, created]);
       setNewCamera({ cameraId: "", name: "", location: "", streamKey: "", description: "" });
       setMsg("카메라 등록 완료");
-    } catch (err: any) {
+    } catch (err: unknown) {
       setMsg(getApiErrorMessage(err, "카메라 등록 실패"));
     }
   };

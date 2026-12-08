@@ -8,7 +8,9 @@ services:
       mediamtx:
         condition: service_started
     ports:
-      - "9000:9000"
+      # Bind only to the EC2 private address. The backend security group is
+      # the sole allowed source for this control-plane API.
+      - "${MEDIA_API_BIND_ADDRESS:?set MEDIA_API_BIND_ADDRESS to this EC2 private IP}:9000:9000"
     volumes:
       - ./demo:/app/demo:ro
     healthcheck:

@@ -9,6 +9,7 @@ from app.models.user import User
 from app.schemas.camera import CameraCreateRequest, CameraUpdateRequest
 from app.services.camera_access_policy import CameraAccessPolicy
 from app.services.camera_service import CameraService
+from app.services.audit_service import add_audit_log
 from app.utils.response import success_response
 
 
@@ -59,9 +60,11 @@ def serialize_publish_credentials(camera):
 def create_camera(
     payload: CameraCreateRequest,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ):
     camera = CameraService.create_camera(db, payload)
+    add_audit_log(db, action="CAMERA_CREATE", result="SUCCESS", actor_user_id=admin.id, target_type="CAMERA", target_id=camera.camera_id)
+    db.commit()
     data = serialize_camera_detail(camera, include_stream_key=True)
     data.update(serialize_publish_credentials(camera))
     return success_response(data=data)
@@ -71,7 +74,7 @@ def create_camera(
 def issue_camera_publish_token(
     cameraId: str,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ):
     camera = CameraService.get_camera_by_camera_id(db, cameraId)
     if not camera:
@@ -79,6 +82,8 @@ def issue_camera_publish_token(
     if not camera.active:
         raise AppException(status_code=409, code="CAMERA_INACTIVE", message="비활성화된 카메라입니다.")
     credentials = serialize_publish_credentials(camera)
+    add_audit_log(db, action="PUBLISH_TOKEN_ISSUE", result="SUCCESS", actor_user_id=admin.id, target_type="CAMERA", target_id=cameraId)
+    db.commit()
     credentials["path"] = f"live/{camera.stream_key}"
     return success_response(data=credentials)
 
@@ -110,7 +115,7 @@ def get_camera(
         raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
 
     if not access_policy.can_access(camera):
-        raise AppException(status_code=403, code="ACCESS_DENIED", message="접근 권한이 없습니다.")
+        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
 
     return success_response(
         data=serialize_camera_detail(camera, include_stream_key=current_user.role == "ADMIN")
@@ -122,13 +127,15 @@ def update_camera(
     cameraId: str,
     payload: CameraUpdateRequest,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ):
     camera = CameraService.get_camera_by_camera_id(db, cameraId)
     if not camera:
         raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
 
     updated_camera = CameraService.update_camera(db, camera, payload)
+    add_audit_log(db, action="CAMERA_UPDATE", result="SUCCESS", actor_user_id=admin.id, target_type="CAMERA", target_id=cameraId, detail={"fields": list(payload.model_dump(exclude_unset=True))})
+    db.commit()
     return success_response(data=serialize_camera_detail(updated_camera, include_stream_key=True))
 
 
@@ -136,11 +143,13 @@ def update_camera(
 def delete_camera(
     cameraId: str,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ):
     camera = CameraService.get_camera_by_camera_id(db, cameraId)
     if not camera:
         raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
 
     CameraService.delete_camera(db, camera)
+    add_audit_log(db, action="CAMERA_DELETE", result="SUCCESS", actor_user_id=admin.id, target_type="CAMERA", target_id=cameraId)
+    db.commit()
     return success_response(data={"cameraId": cameraId, "deleted": True})

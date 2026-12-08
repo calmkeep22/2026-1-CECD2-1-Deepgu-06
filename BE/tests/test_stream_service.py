@@ -18,12 +18,14 @@ from app.schemas.stream import (
 from app.services.stream_service import StreamService
 
 
-def make_camera(status="STOPPED", active=True):
+def make_camera(status="STOPPED", active=True, desired_status=None):
     return SimpleNamespace(
         id=100,
         camera_id="camera-01",
         stream_key="stream-01",
         status=status,
+        desired_status=desired_status or ("RUNNING" if status in {"STARTING", "RUNNING"} else "STOPPED"),
+        operation_version=0,
         active=active,
         updated_at=None,
     )
@@ -56,17 +58,12 @@ def make_media_status(status="RUNNING"):
 
 
 @pytest.mark.asyncio
-async def test_start_stream_saves_session_after_media_start(db, monkeypatch):
+async def test_start_stream_saves_session_and_outbox_atomically(db, monkeypatch):
     service = StreamService(db)
     camera = make_camera()
-    monkeypatch.setattr(service, "_get_camera_or_404", lambda camera_id: camera)
+    monkeypatch.setattr(service, "_get_camera_for_update", lambda camera_id: camera)
     monkeypatch.setattr(service, "_get_latest_session", lambda camera_id: None)
-    service.media_client.start_stream = AsyncMock(
-        return_value=MediaStartResponse(
-            success=True,
-            data=MediaStartData(status="STARTING", hls_url="/live/stream-01/index.m3u8"),
-        )
-    )
+    service.media_client.start_stream = AsyncMock()
 
     def assign_session_id(session):
         session.id = 501
@@ -79,16 +76,17 @@ async def test_start_stream_saves_session_after_media_start(db, monkeypatch):
     assert result.status == "STARTING"
     assert result.session_id == 501
     assert camera.status == "STARTING"
-    db.add.assert_called_once()
+    assert db.add.call_count == 2
     db.commit.assert_called_once()
+    service.media_client.start_stream.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_start_stream_reconciles_stale_starting_session(db, monkeypatch):
+async def test_start_stream_is_idempotent_when_already_desired(db, monkeypatch):
     service = StreamService(db)
     camera = make_camera(status="STARTING")
     session = make_session(status="STARTING")
-    monkeypatch.setattr(service, "_get_camera_or_404", lambda camera_id: camera)
+    monkeypatch.setattr(service, "_get_camera_for_update", lambda camera_id: camera)
     monkeypatch.setattr(service, "_get_latest_session", lambda camera_id: session)
     service.media_client.start_stream = AsyncMock(
         return_value=MediaStartResponse(
@@ -99,28 +97,55 @@ async def test_start_stream_reconciles_stale_starting_session(db, monkeypatch):
 
     result = await service.start_stream("camera-01")
 
-    service.media_client.start_stream.assert_awaited_once()
-    assert result.status == "RUNNING"
+    service.media_client.start_stream.assert_not_awaited()
+    assert result.status == "STARTING"
     assert result.session_id == session.id
-    assert camera.status == "RUNNING"
-    assert session.status == "RUNNING"
+    assert camera.status == "STARTING"
+    assert session.status == "STARTING"
     db.add.assert_not_called()
-    db.commit.assert_called_once()
+    db.commit.assert_not_called()
+    db.rollback.assert_called_once()
 
 
 @pytest.mark.asyncio
-async def test_start_stream_stops_media_when_database_commit_fails(db, monkeypatch):
+async def test_recovery_does_not_revive_stopped_camera(db, monkeypatch):
+    service = StreamService(db)
+    camera = make_camera(status="STOPPED")
+    monkeypatch.setattr(service, "_get_camera_or_404", lambda camera_id: camera)
+    service.media_client.get_stream_status = AsyncMock()
+
+    recovered = await service.recover_stream_registration("camera-01")
+
+    assert recovered is False
+    service.media_client.get_stream_status.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_recovery_registers_camera_still_marked_running(db, monkeypatch):
+    service = StreamService(db)
+    camera = make_camera(status="RUNNING")
+    session = make_session(status="RUNNING")
+    monkeypatch.setattr(service, "_get_camera_or_404", lambda camera_id: camera)
+    monkeypatch.setattr(service, "_get_latest_session", lambda camera_id: session)
+    service.media_client.get_stream_status = AsyncMock(return_value=make_media_status("STOPPED"))
+    monkeypatch.setattr(service, "_get_camera_for_update", lambda camera_id: camera)
+    db.execute.return_value.first.return_value = None
+
+    recovered = await service.recover_stream_registration("camera-01")
+
+    assert recovered is True
+    service.media_client.get_stream_status.assert_awaited_once()
+    assert camera.operation_version == 1
+    assert db.commit.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_start_stream_rolls_back_outbox_when_database_commit_fails(db, monkeypatch):
     service = StreamService(db)
     camera = make_camera()
-    monkeypatch.setattr(service, "_get_camera_or_404", lambda camera_id: camera)
+    monkeypatch.setattr(service, "_get_camera_for_update", lambda camera_id: camera)
     monkeypatch.setattr(service, "_get_latest_session", lambda camera_id: None)
-    service.media_client.start_stream = AsyncMock(
-        return_value=MediaStartResponse(
-            success=True,
-            data=MediaStartData(status="STARTING", hls_url="/live/stream-01/index.m3u8"),
-        )
-    )
-    service.media_client.stop_stream = AsyncMock()
+    service.media_client.start_stream = AsyncMock()
     db.commit.side_effect = SQLAlchemyError("database unavailable")
 
     with pytest.raises(AppException) as exc_info:
@@ -128,15 +153,15 @@ async def test_start_stream_stops_media_when_database_commit_fails(db, monkeypat
 
     assert exc_info.value.code == "DATABASE_ERROR"
     db.rollback.assert_called_once()
-    service.media_client.stop_stream.assert_awaited_once()
+    service.media_client.start_stream.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_stop_stream_contacts_media_even_when_database_says_stopped(db, monkeypatch):
+async def test_stop_stream_is_idempotent_when_already_desired(db, monkeypatch):
     service = StreamService(db)
     camera = make_camera(status="STOPPED")
     session = make_session(status="STOPPED")
-    monkeypatch.setattr(service, "_get_camera_or_404", lambda camera_id: camera)
+    monkeypatch.setattr(service, "_get_camera_for_update", lambda camera_id: camera)
     monkeypatch.setattr(service, "_get_latest_session", lambda camera_id: session)
     service.media_client.stop_stream = AsyncMock(
         return_value=MediaStopResponse(
@@ -147,9 +172,9 @@ async def test_stop_stream_contacts_media_even_when_database_says_stopped(db, mo
 
     result = await service.stop_stream("camera-01")
 
-    service.media_client.stop_stream.assert_awaited_once()
+    service.media_client.stop_stream.assert_not_awaited()
     assert result.status == "STOPPED"
-    db.commit.assert_called_once()
+    db.commit.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -215,3 +240,25 @@ def test_callback_updates_camera_and_latest_session(db, monkeypatch):
     assert session.status == "RUNNING"
     assert session.stopped_at is None
     db.commit.assert_called_once()
+
+
+def test_stale_callback_cannot_revive_stopped_camera(db, monkeypatch):
+    service = StreamService(db)
+    camera = make_camera(status="STOPPED", desired_status="STOPPED")
+    camera.operation_version = 2
+    session = make_session(status="STOPPED")
+    monkeypatch.setattr(service, "_get_camera_or_404", lambda camera_id: camera)
+    monkeypatch.setattr(service, "_get_latest_session", lambda camera_id: session)
+
+    service.handle_callback(
+        StreamCallbackRequest(
+            camera_id="camera-01",
+            status="RUNNING",
+            operation_id="old-operation",
+            operation_version=1,
+        )
+    )
+
+    assert camera.status == "STOPPED"
+    assert session.status == "STOPPED"
+    db.commit.assert_not_called()

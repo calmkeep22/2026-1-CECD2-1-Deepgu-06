@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
+from fastapi import Response
 
 from app.api import auth as auth_api
 from app.core.auth import hash_password, verify_password
@@ -28,7 +29,8 @@ def test_login_returns_access_token_for_active_user(client, db, monkeypatch):
     )
     db.query.return_value.filter.return_value.first.return_value = user
     monkeypatch.setattr(auth_api, "verify_password", lambda plain, hashed: True)
-    monkeypatch.setattr(auth_api, "create_access_token", lambda user_id, role: "signed-token")
+    monkeypatch.setattr(auth_api, "create_access_token", lambda user_id, role, **kwargs: "signed-token")
+    monkeypatch.setattr(auth_api, "create_refresh_token", lambda user_id, token_version: "refresh-token")
 
     response = client.post(
         "/api/auth/login",
@@ -98,6 +100,7 @@ def test_demo_login_returns_short_lived_restricted_token(db, monkeypatch):
         "role": "USER",
         "expires_minutes": 30,
         "demo": True,
+        "token_version": 0,
     }
 
 
@@ -109,3 +112,42 @@ def test_demo_login_is_hidden_when_disabled(db, monkeypatch):
 
     assert exc_info.value.status_code == 404
     assert exc_info.value.code == "DEMO_DISABLED"
+
+
+def test_refresh_rotates_refresh_token(db, monkeypatch):
+    user = SimpleNamespace(id=30, role="USER", status="ACTIVE", token_version=2)
+    db.get.return_value = user
+    monkeypatch.setattr(
+        auth_api,
+        "consume_refresh_token",
+        lambda token: {"sub": "30", "ver": 2, "jti": "old-refresh"},
+    )
+    monkeypatch.setattr(auth_api, "create_refresh_token", lambda user_id, version: "new-refresh")
+    monkeypatch.setattr(auth_api, "create_access_token", lambda user_id, role, **kwargs: "new-access")
+    request = SimpleNamespace(headers={}, cookies={settings.refresh_cookie_name: "old-refresh"})
+    response = Response()
+
+    result = auth_api.refresh_session(request, response, db)
+
+    assert result["data"].access_token == "new-access"
+    assert "new-refresh" in response.headers["set-cookie"]
+    assert "HttpOnly" in response.headers["set-cookie"]
+
+
+def test_logout_clears_refresh_cookie_when_access_token_is_expired(db, monkeypatch):
+    request = SimpleNamespace(headers={}, cookies={settings.refresh_cookie_name: "refresh-token"})
+    response = Response()
+    credentials = SimpleNamespace(credentials="expired-access")
+    revoked_refresh_tokens = []
+    monkeypatch.setattr(
+        auth_api,
+        "revoke_access_token",
+        lambda token: (_ for _ in ()).throw(AppException(401, "INVALID_TOKEN", "expired")),
+    )
+    monkeypatch.setattr(auth_api, "revoke_refresh_token", revoked_refresh_tokens.append)
+
+    auth_api.logout(request, response, credentials, db)
+
+    assert revoked_refresh_tokens == ["refresh-token"]
+    assert f"{settings.refresh_cookie_name}=" in response.headers["set-cookie"]
+    assert "Max-Age=0" in response.headers["set-cookie"]

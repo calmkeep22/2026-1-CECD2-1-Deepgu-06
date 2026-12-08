@@ -43,6 +43,8 @@ from typing import Dict, List, Optional, Tuple
 import cv2
 import requests
 
+from internal_auth import sign_prepared_request
+
 
 THIS_DIR = Path(__file__).resolve().parent
 SLOWFAST_ROOT = THIS_DIR / "slowfast"
@@ -183,7 +185,6 @@ def _post_payload(payload: Dict):
     if not CALLBACK_SECRET:
         raise RuntimeError("CALLBACK_SECRET is not configured")
 
-    headers = {"X-Callback-Secret": CALLBACK_SECRET}
     data = {
         "payload": json.dumps(payload, ensure_ascii=False),
         "camera_id": str(payload.get("stream_id") or payload.get("cctv_id") or ""),
@@ -220,13 +221,16 @@ def _post_payload(payload: Dict):
                     "image/jpeg",
                 )
 
-        response = requests.post(
+        request = requests.Request(
+            "POST",
             EVENT_PAYLOAD_API,
-            headers=headers,
             data=data,
             files=files if files else None,
-            timeout=60,
         )
+        prepared = request.prepare()
+        sign_prepared_request(prepared, CALLBACK_SECRET)
+        with requests.Session() as session:
+            response = session.send(prepared, timeout=60)
         response.raise_for_status()
         try:
             return response.json()

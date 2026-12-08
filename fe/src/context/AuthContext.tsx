@@ -1,25 +1,13 @@
-import { createContext, useContext, useState } from "react";
+import { useEffect, useState } from "react";
 import { jwtDecode } from "jwt-decode";
-
-interface AuthUser {
-  id: number;
-  role: "ADMIN" | "USER";
-  isDemo: boolean;
-}
+import { logoutSession, refreshSession } from "../api/auth";
+import { setAccessToken, subscribeAccessToken } from "../api/authSession";
+import { AuthContext, type AuthUser } from "./authContextValue";
 
 interface AuthSession {
   token: string;
   user: AuthUser;
 }
-
-interface AuthContextType {
-  user: AuthUser | null;
-  token: string | null;
-  setToken: (token: string | null) => void;
-  logout: () => void;
-}
-
-const AuthContext = createContext<AuthContextType | null>(null);
 
 const decodeUser = (token: string): AuthUser | null => {
   try {
@@ -39,55 +27,53 @@ const decodeUser = (token: string): AuthUser | null => {
   }
 };
 
-const readStoredSession = (): AuthSession | null => {
-  const token = localStorage.getItem("token");
-  if (!token) return null;
-
-  const user = decodeUser(token);
-  if (!user) {
-    localStorage.removeItem("token");
-    return null;
-  }
-  return { token, user };
-};
-
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
-  const [session, setSession] = useState<AuthSession | null>(() => readStoredSession());
+  const [session, setSession] = useState<AuthSession | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = subscribeAccessToken((token) => {
+      const user = token ? decodeUser(token) : null;
+      setSession(token && user ? { token, user } : null);
+    });
+    void refreshSession()
+      .then((token) => setAccessToken(token))
+      .catch(() => setAccessToken(null))
+      .finally(() => setAuthReady(true));
+    return unsubscribe;
+  }, []);
 
   const setToken = (t: string | null) => {
     if (!t) {
-      localStorage.removeItem("token");
+      setAccessToken(null);
       setSession(null);
       return;
     }
 
     const user = decodeUser(t);
     if (!user) {
-      localStorage.removeItem("token");
+      setAccessToken(null);
       setSession(null);
       return;
     }
 
-    localStorage.setItem("token", t);
+    setAccessToken(t);
     setSession({ token: t, user });
   };
 
-  const logout = () => setToken(null);
+  const logout = () => {
+    void logoutSession().finally(() => setToken(null));
+  };
 
   return (
     <AuthContext.Provider value={{
       user: session?.user ?? null,
       token: session?.token ?? null,
+      authReady,
       setToken,
       logout,
     }}>
       {children}
     </AuthContext.Provider>
   );
-};
-
-export const useAuth = () => {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used within AuthProvider");
-  return ctx;
 };

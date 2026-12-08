@@ -1,6 +1,8 @@
 from datetime import datetime
 from unittest.mock import MagicMock
 
+import pytest
+
 from app.clients import s3_client
 
 
@@ -34,3 +36,15 @@ def test_presigned_url_is_skipped_without_bucket(monkeypatch):
 
     assert result is None
     client.generate_presigned_url.assert_not_called()
+
+
+def test_compensation_delete_raises_on_partial_s3_failure(monkeypatch):
+    client = MagicMock()
+    client.delete_objects.return_value = {
+        "Errors": [{"Key": "events/camera-01/video.mp4", "Code": "AccessDenied"}]
+    }
+    monkeypatch.setattr(s3_client, "_get_client", lambda: client)
+    monkeypatch.setattr(s3_client.settings, "s3_bucket_name", "test-bucket")
+
+    with pytest.raises(RuntimeError, match="video.mp4"):
+        s3_client.delete_event_objects(["events/camera-01/video.mp4"])

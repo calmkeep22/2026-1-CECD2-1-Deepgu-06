@@ -1,5 +1,6 @@
 from datetime import datetime, UTC
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import hash_password
@@ -14,14 +15,16 @@ class UserService:
     def __init__(self, db: Session):
         self.db = db
 
-    def register(self, payload: RegisterRequest) -> User:
-        if self.db.query(User).filter(User.email == payload.email).first():
-            raise AppException(status_code=409, code="EMAIL_ALREADY_EXISTS", message="이미 사용 중인 이메일입니다.")
+    def register(self, payload: RegisterRequest) -> User | None:
+        email = str(payload.email).strip().lower()
+        password_hash = hash_password(payload.password)
+        if self.db.query(User).filter(User.email == email).first():
+            return None
 
         now = datetime.now(UTC).replace(tzinfo=None)
         user = User(
-            email=payload.email,
-            password_hash=hash_password(payload.password),
+            email=email,
+            password_hash=password_hash,
             name=payload.name,
             role="USER",
             status="PENDING",
@@ -29,7 +32,13 @@ class UserService:
             updated_at=now,
         )
         self.db.add(user)
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError:
+            # A concurrent registration may win after the pre-check. Return the
+            # same generic result so the endpoint does not enumerate accounts.
+            self.db.rollback()
+            return None
         self.db.refresh(user)
         return user
 

@@ -41,13 +41,16 @@ def upload_event_thumbnail(
     detected_at: datetime,
     suffix: str = ".jpg",
 ) -> str:
+    is_png = image_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    suffix = ".png" if is_png else ".jpg"
+    content_type = "image/png" if is_png else "image/jpeg"
     key = f"events/{camera_id}/{detected_at.strftime('%Y/%m')}/{uuid.uuid4().hex}{suffix}"
     client = _get_client()
     client.put_object(
         Bucket=settings.s3_bucket_name,
         Key=key,
         Body=image_bytes,
-        ContentType="image/jpeg",
+        ContentType=content_type,
     )
     return key
 
@@ -58,13 +61,17 @@ def delete_event_objects(s3_keys: list[str]) -> None:
     if not keys:
         return
     client = _get_client()
-    client.delete_objects(
+    response = client.delete_objects(
         Bucket=settings.s3_bucket_name,
         Delete={
             "Objects": [{"Key": key} for key in keys],
             "Quiet": True,
         },
     )
+    errors = response.get("Errors", [])
+    if errors:
+        failed_keys = [str(item.get("Key", "unknown")) for item in errors]
+        raise RuntimeError(f"S3 compensation delete failed for: {', '.join(failed_keys)}")
 
 
 def generate_presigned_url(s3_key: str) -> str | None:

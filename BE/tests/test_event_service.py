@@ -214,6 +214,32 @@ def test_create_event_rejects_unknown_camera_before_upload(db, monkeypatch):
     db.add.assert_not_called()
 
 
+def test_create_event_deletes_uploaded_video_when_commit_fails(db, monkeypatch):
+    camera_query = MagicMock()
+    camera_query.filter.return_value.first.return_value = SimpleNamespace(camera_id="camera-01")
+    db.query.return_value = camera_query
+    db.commit.side_effect = RuntimeError("database unavailable")
+    monkeypatch.setattr(
+        event_service.s3_client,
+        "upload_event_video",
+        lambda *_args: "events/camera-01/uploaded.mp4",
+    )
+    delete_objects = MagicMock()
+    monkeypatch.setattr(event_service.s3_client, "delete_event_objects", delete_objects)
+    payload = EventCreateRequest(
+        camera_id="camera-01",
+        detected_at=datetime(2026, 1, 1, 12, 0, 0),
+        anomaly_type="fight",
+        confidence=0.93,
+    )
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        EventService.create(db, payload, b"video")
+
+    db.rollback.assert_called_once()
+    delete_objects.assert_called_once_with(["events/camera-01/uploaded.mp4"])
+
+
 def test_update_event_status_rejects_unknown_status(db):
     event = Event(status="UNREVIEWED")
 

@@ -1,8 +1,14 @@
 import os
+import asyncio
+import sys
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 
 os.environ.setdefault("CALLBACK_SECRET", "test-callback-secret")

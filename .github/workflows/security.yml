@@ -1,0 +1,57 @@
+name: Security checks
+
+on:
+  # Manual-only so this workflow cannot unexpectedly consume billed Actions
+  # minutes on a private repository. Enable pull_request after confirming the
+  # repository's Actions/CodeQL billing policy.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  python-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install scanners
+        run: python -m pip install bandit pip-audit
+      - name: Static security analysis
+        run: bandit -r BE/app MEDIA/app -x BE/tests,MEDIA/tests -ll
+      - name: Backend dependency audit
+        run: pip-audit -r BE/requirements.txt
+      - name: Media dependency audit
+        run: pip-audit -r MEDIA/requirements.txt
+
+  frontend-security:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: fe/package-lock.json
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm run build
+
+  codeql:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        language: [python, javascript-typescript]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+      - uses: github/codeql-action/analyze@v3

@@ -44,7 +44,7 @@ const CameraRegisterPage = () => {
         description: form.description,
       });
       setPublishUrl(created.publishUrl);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(getApiErrorMessage(err, "카메라 등록에 실패했습니다."));
       setStep(0);
     } finally {

@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/authContextValue";
 import { getApiErrorMessage } from "../api/client";
 import { getCameras, startStream, stopStream, getStreamStatus } from "../api/camera";
 import type { Camera, StreamStatus } from "../api/camera";
@@ -38,16 +38,43 @@ const DashboardPage = () => {
     try {
       const s = await getStreamStatus(camera.cameraId);
       setStreamStatus(s);
+      return s;
     } catch {
       setStreamStatus(null);
+      return null;
     }
   }, []);
 
   useEffect(() => {
     if (!selected) return;
-    loadStatus(selected);
-    const id = setInterval(() => loadStatus(selected), 5000);
-    return () => clearInterval(id);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const poll = async () => {
+      if (cancelled || document.hidden) return;
+      const status = await loadStatus(selected);
+      if (cancelled || document.hidden) return;
+      const delay = status?.camera_status === "STARTING" ? 3_000 : 30_000;
+      timer = setTimeout(() => void poll(), delay);
+    };
+    const handleVisibilityChange = () => {
+      clearTimer();
+      if (!document.hidden) void poll();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    void poll();
+    return () => {
+      cancelled = true;
+      clearTimer();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [selected, loadStatus]);
 
   const handleStart = async () => {
@@ -56,7 +83,7 @@ const DashboardPage = () => {
     try {
       await startStream(selected.cameraId);
       await loadStatus(selected);
-    } catch (err: any) {
+    } catch (err: unknown) {
       alert(getApiErrorMessage(err, "스트림 시작 실패"));
     } finally {
       setActionLoading(false);
@@ -69,7 +96,7 @@ const DashboardPage = () => {
     try {
       await stopStream(selected.cameraId);
       await loadStatus(selected);
-    } catch (err: any) {
+    } catch (err: unknown) {
       alert(getApiErrorMessage(err, "스트림 종료 실패"));
     } finally {
       setActionLoading(false);

@@ -23,6 +23,8 @@ sudo ./collect-performance-stats.sh 600 1 ./performance-results/viewers-1-run-1
 ```
 
 9998 포트는 EC2의 loopback 주소에만 바인딩된다. 보안 그룹 인바운드에는 추가하지 않는다.
+미디어 제어 API 9000 포트는 `MEDIA_API_BIND_ADDRESS`에 지정한 EC2 사설 IP에만 바인딩하고,
+보안 그룹에서는 백엔드 EC2 보안 그룹만 소스로 허용한다. 모든 제어 요청은 HMAC 서명을 추가로 검증한다.
 
 - `docker-stats-*.csv`: 컨테이너별 CPU, 메모리, 네트워크/블록 I/O, 프로세스 수
 - `mediamtx-metrics-*.prom`: 활성 경로·리더·바이트 카운터 등을 포함한 MediaMTX 지표
