@@ -3,14 +3,14 @@ import pytest
 
 from app.clients.media_server_client import MediaServerClient
 from app.core.exceptions import AppException
-from app.schemas.stream import MediaStartRequest
+from app.schemas.stream import MediaStartRequest, MediaStopRequest
 
 
 @pytest.mark.asyncio
-async def test_media_client_parses_successful_start_response(respx_mock):
-    client = MediaServerClient()
-    respx_mock.post(f"{client.base_url}/streams/camera-01/start").mock(
-        return_value=httpx.Response(
+async def test_media_client_parses_successful_start_response():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/streams/camera-01/start"
+        return httpx.Response(
             200,
             json={
                 "success": True,
@@ -19,8 +19,10 @@ async def test_media_client_parses_successful_start_response(respx_mock):
                     "hls_url": "/live/stream-01/index.m3u8",
                 },
             },
+            request=request,
         )
-    )
+
+    client = MediaServerClient(transport=httpx.MockTransport(handler))
 
     response = await client.start_stream(
         MediaStartRequest(
@@ -36,11 +38,11 @@ async def test_media_client_parses_successful_start_response(respx_mock):
 
 
 @pytest.mark.asyncio
-async def test_media_client_maps_timeout_to_gateway_error(respx_mock):
-    client = MediaServerClient()
-    respx_mock.post(f"{client.base_url}/streams/camera-01/start").mock(
-        side_effect=httpx.ConnectTimeout("media server timeout")
-    )
+async def test_media_client_maps_timeout_to_gateway_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("media server timeout", request=request)
+
+    client = MediaServerClient(transport=httpx.MockTransport(handler))
 
     with pytest.raises(AppException) as exc_info:
         await client.start_stream(
@@ -52,10 +54,9 @@ async def test_media_client_maps_timeout_to_gateway_error(respx_mock):
 
 
 @pytest.mark.asyncio
-async def test_media_client_rejects_success_false_response(respx_mock):
-    client = MediaServerClient()
-    respx_mock.post(f"{client.base_url}/streams/camera-01/start").mock(
-        return_value=httpx.Response(
+async def test_media_client_rejects_success_false_response():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
             200,
             json={
                 "success": False,
@@ -64,8 +65,10 @@ async def test_media_client_rejects_success_false_response(respx_mock):
                     "hls_url": "/live/stream-01/index.m3u8",
                 },
             },
+            request=request,
         )
-    )
+
+    client = MediaServerClient(transport=httpx.MockTransport(handler))
 
     with pytest.raises(AppException) as exc_info:
         await client.start_stream(
@@ -76,10 +79,12 @@ async def test_media_client_rejects_success_false_response(respx_mock):
 
 
 @pytest.mark.asyncio
-async def test_media_client_sends_stream_key_when_reading_status(respx_mock):
-    client = MediaServerClient()
-    route = respx_mock.get(f"{client.base_url}/streams/camera-01").mock(
-        return_value=httpx.Response(
+async def test_media_client_sends_stream_key_when_reading_status():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["request"] = request
+        return httpx.Response(
             200,
             json={
                 "success": True,
@@ -92,10 +97,27 @@ async def test_media_client_sends_stream_key_when_reading_status(respx_mock):
                     "playlist_path": None,
                 },
             },
+            request=request,
         )
-    )
+
+    client = MediaServerClient(transport=httpx.MockTransport(handler))
 
     response = await client.get_stream_status("camera-01", "different-key")
 
     assert response.data.status == "RUNNING"
-    assert route.calls.last.request.url.params["stream_key"] == "different-key"
+    assert captured["request"].url.params["stream_key"] == "different-key"
+
+
+@pytest.mark.asyncio
+async def test_media_client_uses_shared_error_mapping_for_stop():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text="media unavailable", request=request)
+
+    client = MediaServerClient(transport=httpx.MockTransport(handler))
+
+    with pytest.raises(AppException) as exc_info:
+        await client.stop_stream(MediaStopRequest(camera_id="camera-01"))
+
+    assert exc_info.value.status_code == 502
+    assert exc_info.value.code == "MEDIA_SERVER_STOP_FAILED"
+    assert "503" in exc_info.value.message

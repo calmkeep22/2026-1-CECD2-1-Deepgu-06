@@ -3,16 +3,21 @@ import hmac
 import json
 import secrets
 import time
-from threading import Lock
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 from app.core.config import settings
 
 
-_nonce_lock = Lock()
-_used_nonces: dict[str, float] = {}
+_redis = Redis.from_url(
+    settings.redis_url,
+    decode_responses=True,
+    socket_connect_timeout=1,
+    socket_timeout=1,
+)
 
 
 def signed_json_request(secret: str, url: str, payload: dict) -> tuple[bytes, dict[str, str]]:
@@ -55,11 +60,17 @@ async def verify_internal_request(request: Request) -> None:
     if not hmac.compare_digest(received, expected):
         raise HTTPException(status_code=401, detail="invalid internal signature")
 
-    with _nonce_lock:
-        cutoff = now - settings.internal_signature_max_skew_seconds * 2
-        for used_nonce, used_at in list(_used_nonces.items()):
-            if used_at < cutoff:
-                _used_nonces.pop(used_nonce, None)
-        if nonce in _used_nonces:
-            raise HTTPException(status_code=409, detail="replayed internal request")
-        _used_nonces[nonce] = now
+    try:
+        created = await _redis.set(
+            f"deepgu:media:internal-nonce:{nonce}",
+            "1",
+            ex=settings.internal_signature_max_skew_seconds * 2,
+            nx=True,
+        )
+    except RedisError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="internal replay protection is unavailable",
+        ) from exc
+    if not created:
+        raise HTTPException(status_code=409, detail="replayed internal request")
