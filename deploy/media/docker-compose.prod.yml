@@ -7,6 +7,8 @@ services:
     depends_on:
       mediamtx:
         condition: service_started
+      redis:
+        condition: service_healthy
     ports:
       # Bind only to the EC2 private address. The backend security group is
       # the sole allowed source for this control-plane API.
@@ -23,6 +25,18 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   mediamtx:
     image: ${MEDIAMTX_IMAGE:?MEDIAMTX_IMAGE must be set}
@@ -59,5 +73,6 @@ services:
       - caddy-config:/config
 
 volumes:
+  redis-data:
   caddy-data:
   caddy-config:

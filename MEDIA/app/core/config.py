@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     instance_id: str = "media-instance-1"
     callback_secret: str
     internal_signature_max_skew_seconds: int = 300
+    redis_url: str = "redis://redis:6379/0"
     stream_monitor_interval_seconds: float = 30.0
     callback_retry_base_seconds: float = 1.0
     callback_retry_max_seconds: float = 30.0
