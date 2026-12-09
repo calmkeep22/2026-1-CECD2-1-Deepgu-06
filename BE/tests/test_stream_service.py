@@ -1,6 +1,6 @@
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
@@ -15,6 +15,7 @@ from app.schemas.stream import (
     MediaStopResponse,
     StreamCallbackRequest,
 )
+from app.services import stream_service as stream_service_module
 from app.services.stream_service import StreamService
 
 
@@ -82,6 +83,34 @@ async def test_start_stream_saves_session_and_outbox_atomically(db, monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_start_stream_commits_audit_with_state_and_outbox(db, monkeypatch):
+    service = StreamService(db)
+    camera = make_camera()
+    audit = MagicMock()
+    monkeypatch.setattr(service, "_get_camera_for_update", lambda camera_id: camera)
+    monkeypatch.setattr(service, "_get_latest_session", lambda camera_id: None)
+    monkeypatch.setattr(stream_service_module, "add_audit_log", audit)
+
+    def assign_session_id(session):
+        session.id = 501
+
+    db.refresh.side_effect = assign_session_id
+
+    await service.start_stream("camera-01", actor_user_id=7)
+
+    audit.assert_called_once_with(
+        db,
+        action="STREAM_START",
+        result="QUEUED",
+        actor_user_id=7,
+        target_type="CAMERA",
+        target_id="camera-01",
+        detail={"operationVersion": 1},
+    )
+    db.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_start_stream_is_idempotent_when_already_desired(db, monkeypatch):
     service = StreamService(db)
     camera = make_camera(status="STARTING")
@@ -105,6 +134,31 @@ async def test_start_stream_is_idempotent_when_already_desired(db, monkeypatch):
     db.add.assert_not_called()
     db.commit.assert_not_called()
     db.rollback.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_idempotent_start_records_noop_audit(db, monkeypatch):
+    service = StreamService(db)
+    camera = make_camera(status="RUNNING")
+    session = make_session(status="RUNNING")
+    audit = MagicMock()
+    monkeypatch.setattr(service, "_get_camera_for_update", lambda camera_id: camera)
+    monkeypatch.setattr(service, "_get_latest_session", lambda camera_id: session)
+    monkeypatch.setattr(stream_service_module, "add_audit_log", audit)
+
+    await service.start_stream("camera-01", actor_user_id=7)
+
+    audit.assert_called_once_with(
+        db,
+        action="STREAM_START",
+        result="NOOP",
+        actor_user_id=7,
+        target_type="CAMERA",
+        target_id="camera-01",
+        detail={"operationVersion": 0},
+    )
+    db.rollback.assert_not_called()
+    db.commit.assert_called_once()
 
 
 @pytest.mark.asyncio

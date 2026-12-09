@@ -16,7 +16,6 @@ from app.schemas.stream import (
 )
 from app.services.camera_access_policy import CameraAccessPolicy
 from app.services.stream_service import StreamService
-from app.services.audit_service import add_audit_log
 
 router = APIRouter(prefix="/api/cameras", tags=["streams"])
 
@@ -56,8 +55,15 @@ def issue_media_token(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if getattr(current_user, "is_demo_session", False) and camera_id != settings.demo_camera_id:
-        raise AppException(status_code=403, code="FORBIDDEN", message="체험 카메라만 사용할 수 있습니다.")
+    if (
+        getattr(current_user, "is_demo_session", False)
+        and camera_id != settings.demo_camera_id
+    ):
+        raise AppException(
+            status_code=403,
+            code="FORBIDDEN",
+            message="체험 카메라만 사용할 수 있습니다.",
+        )
     camera = _get_authorized_camera(camera_id, current_user, db)
     token, expires_at = create_media_read_token(
         user_id=current_user.id,
@@ -86,9 +92,7 @@ async def start_stream(
         raise AppException(status_code=403, code="FORBIDDEN", message="체험 카메라만 사용할 수 있습니다.")
     _check_camera_access(camera_id, current_user, db)
     service = StreamService(db)
-    data = await service.start_stream(camera_id)
-    add_audit_log(db, action="STREAM_START", result="QUEUED", actor_user_id=current_user.id, target_type="CAMERA", target_id=camera_id)
-    db.commit()
+    data = await service.start_stream(camera_id, actor_user_id=current_user.id)
     return ApiResponse(success=True, data=data)
 
 
@@ -103,12 +107,14 @@ async def stop_stream(
     current_user: User = Depends(get_current_user),
 ):
     if getattr(current_user, "is_demo_session", False):
-        raise AppException(status_code=403, code="FORBIDDEN", message="체험 영상은 자동으로 종료됩니다.")
+        raise AppException(
+            status_code=403,
+            code="FORBIDDEN",
+            message="체험 영상은 자동으로 종료됩니다.",
+        )
     _check_camera_access(camera_id, current_user, db)
     service = StreamService(db)
-    data = await service.stop_stream(camera_id)
-    add_audit_log(db, action="STREAM_STOP", result="QUEUED", actor_user_id=current_user.id, target_type="CAMERA", target_id=camera_id)
-    db.commit()
+    data = await service.stop_stream(camera_id, actor_user_id=current_user.id)
     return ApiResponse(success=True, data=data)
 
 
