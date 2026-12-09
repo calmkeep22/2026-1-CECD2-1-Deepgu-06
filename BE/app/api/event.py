@@ -29,24 +29,13 @@ from app.utils.response import success_response
 router = APIRouter(prefix="/api/events", tags=["events"])
 
 
-def _check_camera_access(access_policy: CameraAccessPolicy, camera_id: str) -> None:
-    if access_policy.allows_all:
-        return
-
-    camera = access_policy.get_camera(camera_id)
-    if not camera:
-        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
-    if not access_policy.can_access(camera):
-        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
-
-
 @router.post("/stream-ticket", response_model=dict)
 def create_event_stream_ticket(
     payload: SseTicketRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _check_camera_access(CameraAccessPolicy(db, current_user), payload.camera_id)
+    CameraAccessPolicy(db, current_user).require_camera(payload.camera_id)
     ticket = issue_sse_ticket(user_id=current_user.id, camera_id=payload.camera_id)
     return success_response(
         SseTicketResponse(
@@ -66,7 +55,7 @@ async def event_stream(
     user = db.get(User, claims.user_id)
     if not user or user.status != "ACTIVE":
         raise AppException(status_code=401, code="UNAUTHORIZED", message="인증이 필요합니다.")
-    _check_camera_access(CameraAccessPolicy(db, user), claims.camera_id)
+    CameraAccessPolicy(db, user).require_camera(claims.camera_id)
 
     async def generator():
         try:
@@ -90,9 +79,10 @@ def list_events(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    allowed = CameraAccessPolicy(db, current_user).get_allowed_camera_ids()
-    if camera_id and allowed is not None and camera_id not in allowed:
-        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
+    access_policy = CameraAccessPolicy(db, current_user)
+    allowed = access_policy.get_allowed_camera_ids()
+    if camera_id:
+        access_policy.require_camera(camera_id)
     items, total = EventService.list_events(
         db, page=page, size=size, status=status, camera_id=camera_id, allowed_camera_ids=allowed
     )
@@ -115,7 +105,7 @@ def get_event(
     event = EventService.get(db, event_id)
     if not event:
         raise AppException(status_code=404, code="EVENT_NOT_FOUND", message="이벤트를 찾을 수 없습니다.")
-    _check_camera_access(CameraAccessPolicy(db, current_user), event.camera_id)
+    CameraAccessPolicy(db, current_user).require_camera(event.camera_id)
 
     detail = EventDetail.model_validate(event)
     detail.video_url = generate_presigned_url(event.s3_key) if event.s3_key else None

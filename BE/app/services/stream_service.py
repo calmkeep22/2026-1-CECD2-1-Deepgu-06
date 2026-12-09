@@ -9,7 +9,12 @@ from sqlalchemy.orm import Session
 
 from app.clients.media_server_client import MediaServerClient
 from app.core.config import settings
-from app.core.enums import CameraStatus, StreamSessionStatus
+from app.core.enums import (
+    CameraStatus,
+    StreamCommandStatus,
+    StreamCommandType,
+    StreamSessionStatus,
+)
 from app.core.exceptions import AppException
 from app.models.camera import Camera
 from app.models.stream_command_outbox import StreamCommandOutbox
@@ -83,7 +88,11 @@ class StreamService:
             )
         return camera
 
-    def _enqueue_command(self, camera: Camera, command_type: str) -> str:
+    def _enqueue_command(
+        self,
+        camera: Camera,
+        command_type: StreamCommandType,
+    ) -> str:
         operation_id = str(uuid.uuid4())
         callback_url = (
             f"{settings.app_base_url}/internal/streams/callback"
@@ -254,8 +263,14 @@ class StreamService:
                 select(StreamCommandOutbox.id).where(
                     StreamCommandOutbox.camera_id == camera.id,
                     StreamCommandOutbox.operation_version == camera.operation_version,
-                    StreamCommandOutbox.command_type == "START",
-                    StreamCommandOutbox.status.in_(("PENDING", "PROCESSING", "FAILED")),
+                    StreamCommandOutbox.command_type == StreamCommandType.START.value,
+                    StreamCommandOutbox.status.in_(
+                        (
+                            StreamCommandStatus.PENDING.value,
+                            StreamCommandStatus.PROCESSING.value,
+                            StreamCommandStatus.FAILED.value,
+                        )
+                    ),
                 )
             ).first()
             if pending:
@@ -269,8 +284,14 @@ class StreamService:
                 select(StreamCommandOutbox.id).where(
                     StreamCommandOutbox.camera_id == camera.id,
                     StreamCommandOutbox.operation_version == camera.operation_version,
-                    StreamCommandOutbox.command_type == "START",
-                    StreamCommandOutbox.status.in_(("PENDING", "PROCESSING", "FAILED")),
+                    StreamCommandOutbox.command_type == StreamCommandType.START.value,
+                    StreamCommandOutbox.status.in_(
+                        (
+                            StreamCommandStatus.PENDING.value,
+                            StreamCommandStatus.PROCESSING.value,
+                            StreamCommandStatus.FAILED.value,
+                        )
+                    ),
                 )
             ).first()
             if pending:
@@ -279,7 +300,7 @@ class StreamService:
             camera.operation_version += 1
             camera.status = CameraStatus.STARTING.value
             camera.updated_at = datetime.now(UTC).replace(tzinfo=None)
-            self._enqueue_command(camera, "START")
+            self._enqueue_command(camera, StreamCommandType.START)
             self.db.commit()
             return True
 
@@ -335,7 +356,7 @@ class StreamService:
             updated_at=now,
         )
         self.db.add(session)
-        self._enqueue_command(camera, "START")
+        self._enqueue_command(camera, StreamCommandType.START)
         self._record_control_audit(
             action="STREAM_START",
             result="QUEUED",
@@ -409,7 +430,7 @@ class StreamService:
                 latest_session.stopped_at = now
             latest_session.updated_at = now
 
-        self._enqueue_command(camera, "STOP")
+        self._enqueue_command(camera, StreamCommandType.STOP)
         self._record_control_audit(
             action="STREAM_STOP",
             result="QUEUED",

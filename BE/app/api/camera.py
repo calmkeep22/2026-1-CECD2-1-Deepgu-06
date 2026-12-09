@@ -110,12 +110,7 @@ def get_camera(
     current_user: User = Depends(get_current_user),
 ):
     access_policy = CameraAccessPolicy(db, current_user)
-    camera = access_policy.get_camera(cameraId)
-    if not camera:
-        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
-
-    if not access_policy.can_access(camera):
-        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
+    camera = access_policy.require_camera(cameraId)
 
     return success_response(
         data=serialize_camera_detail(camera, include_stream_key=current_user.role == "ADMIN")
