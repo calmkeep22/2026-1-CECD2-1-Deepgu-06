@@ -15,26 +15,29 @@ from app.models.camera import Camera
 from app.models.stream_command_outbox import StreamCommandOutbox
 from app.models.stream_session import StreamSession
 from app.schemas.stream import (
-    MediaStartRequest,
-    MediaStopRequest,
     StreamCallbackRequest,
     StreamControlResponse,
     StreamSessionItem,
     StreamStatusResponse,
 )
+from app.services.audit_service import add_audit_log
 from app.services.stream_outbox_service import add_stream_command
+from app.services.stream_state_policy import (
+    InvalidMediaStatus,
+    MediaStatus,
+    camera_status_for,
+    conflicts_with_desired_state,
+    is_active_media_status,
+    is_active_session_status,
+    is_current_operation,
+    is_terminal_media_status,
+    normalize_media_status,
+    session_status_for,
+)
 
 
 logger = logging.getLogger(__name__)
 
-ACTIVE_MEDIA_STATUSES = {
-    CameraStatus.STARTING.value,
-    CameraStatus.RUNNING.value,
-}
-ACTIVE_SESSION_STATUSES = {
-    StreamSessionStatus.STARTING.value,
-    StreamSessionStatus.RUNNING.value,
-}
 _stream_operation_locks: dict[str, asyncio.Lock] = {}
 
 
@@ -100,6 +103,37 @@ class StreamService:
         )
         return operation_id
 
+    def _record_control_audit(
+        self,
+        *,
+        action: str,
+        result: str,
+        actor_user_id: int | None,
+        camera: Camera,
+    ) -> None:
+        if actor_user_id is None:
+            return
+        add_audit_log(
+            self.db,
+            action=action,
+            result=result,
+            actor_user_id=actor_user_id,
+            target_type="CAMERA",
+            target_id=camera.camera_id,
+            detail={"operationVersion": camera.operation_version},
+        )
+
+    def _commit_control_transaction(self, error_message: str) -> None:
+        try:
+            self.db.commit()
+        except SQLAlchemyError as exc:
+            self.db.rollback()
+            raise AppException(
+                status_code=500,
+                code="DATABASE_ERROR",
+                message=error_message,
+            ) from exc
+
     def _get_latest_session(self, camera_pk: int) -> StreamSession | None:
         result = self.db.execute(
             select(StreamSession)
@@ -109,52 +143,26 @@ class StreamService:
         )
         return result.scalar_one_or_none()
 
-    def _validate_media_status(self, media_status: str) -> str:
-        normalized = str(media_status or "").upper()
-        allowed = {
-            "STARTING",
-            "RUNNING",
-            "STOPPED",
-            "FAILED",
-        }
-        if normalized not in allowed:
+    def _validate_media_status(self, media_status: str) -> MediaStatus:
+        try:
+            return normalize_media_status(media_status)
+        except InvalidMediaStatus as exc:
             raise AppException(
                 status_code=502,
                 code="MEDIA_SERVER_INVALID_STATUS",
                 message=f"unexpected media status: {media_status}",
-            )
-        return normalized
-
-    def _map_media_status_to_camera_status(self, media_status: str) -> str:
-        if media_status == "RUNNING":
-            return CameraStatus.RUNNING.value
-        if media_status == "STARTING":
-            return CameraStatus.STARTING.value
-        if media_status == "STOPPED":
-            return CameraStatus.STOPPED.value
-        if media_status == "FAILED":
-            return CameraStatus.STOPPED.value
-        return CameraStatus.STOPPED.value
-
-    def _map_media_status_to_session_status(self, media_status: str) -> str:
-        if media_status == "RUNNING":
-            return StreamSessionStatus.RUNNING.value
-        if media_status == "STARTING":
-            return StreamSessionStatus.STARTING.value
-        if media_status == "FAILED":
-            return StreamSessionStatus.FAILED.value
-        return StreamSessionStatus.STOPPED.value
+            ) from exc
 
     def _apply_media_state(
         self,
         camera: Camera,
         latest_session: StreamSession | None,
-        media_status: str,
+        media_status: MediaStatus,
         hls_url: str,
         now: datetime,
     ) -> tuple[StreamSession | None, bool]:
         """Make the database reflect authoritative media-server state."""
-        new_camera_status = self._map_media_status_to_camera_status(media_status)
+        new_camera_status = camera_status_for(media_status).value
         changed = camera.status != new_camera_status
         if changed:
             camera.status = new_camera_status
@@ -162,13 +170,13 @@ class StreamService:
 
         session = latest_session
         session_is_active = bool(
-            session and session.status in ACTIVE_SESSION_STATUSES
+            session and is_active_session_status(session.status)
         )
 
-        if media_status in ACTIVE_MEDIA_STATUSES and not session_is_active:
+        if is_active_media_status(media_status) and not session_is_active:
             session = StreamSession(
                 camera_id=camera.id,
-                status=self._map_media_status_to_session_status(media_status),
+                status=session_status_for(media_status).value,
                 hls_url=hls_url,
                 started_at=now,
                 stopped_at=None,
@@ -178,12 +186,12 @@ class StreamService:
             self.db.add(session)
             changed = True
         elif session_is_active and session:
-            new_session_status = self._map_media_status_to_session_status(media_status)
+            new_session_status = session_status_for(media_status).value
             session_changed = (
                 session.status != new_session_status
                 or session.hls_url != hls_url
             )
-            if media_status in ("STOPPED", "FAILED") and session.stopped_at is None:
+            if is_terminal_media_status(media_status) and session.stopped_at is None:
                 session.stopped_at = now
                 session_changed = True
             if session_changed:
@@ -205,9 +213,14 @@ class StreamService:
                 message="미디어 상태를 데이터베이스에 반영하지 못했습니다.",
             ) from exc
 
-    async def start_stream(self, camera_id: str) -> StreamControlResponse:
+    async def start_stream(
+        self,
+        camera_id: str,
+        *,
+        actor_user_id: int | None = None,
+    ) -> StreamControlResponse:
         async with _stream_operation_lock(camera_id):
-            return await self._start_stream_locked(camera_id)
+            return await self._start_stream_locked(camera_id, actor_user_id)
 
     async def recover_stream_registration(self, camera_id: str) -> bool:
         """Reissue a missing START only while the database still desires RUNNING."""
@@ -224,7 +237,7 @@ class StreamService:
                 camera.stream_key,
             )
             media_status = self._validate_media_status(media_response.data.status)
-            if media_status in ACTIVE_MEDIA_STATUSES:
+            if is_active_media_status(media_status):
                 latest_session = self._get_latest_session(camera.id)
                 _, changed = self._apply_media_state(
                     camera,
@@ -270,7 +283,11 @@ class StreamService:
             self.db.commit()
             return True
 
-    async def _start_stream_locked(self, camera_id: str) -> StreamControlResponse:
+    async def _start_stream_locked(
+        self,
+        camera_id: str,
+        actor_user_id: int | None,
+    ) -> StreamControlResponse:
         camera = self._get_camera_for_update(camera_id)
 
         if not camera.active:
@@ -283,7 +300,18 @@ class StreamService:
         latest_session = self._get_latest_session(camera.id)
         now = datetime.now(UTC).replace(tzinfo=None)
         if camera.desired_status == CameraStatus.RUNNING.value:
-            self.db.rollback()
+            if actor_user_id is None:
+                self.db.rollback()
+            else:
+                self._record_control_audit(
+                    action="STREAM_START",
+                    result="NOOP",
+                    actor_user_id=actor_user_id,
+                    camera=camera,
+                )
+                self._commit_control_transaction(
+                    "스트리밍 시작 감사 로그를 저장하지 못했습니다."
+                )
             return StreamControlResponse(
                 camera_id=camera.camera_id,
                 status=camera.status,
@@ -308,16 +336,14 @@ class StreamService:
         )
         self.db.add(session)
         self._enqueue_command(camera, "START")
-        try:
-            self.db.commit()
-            self.db.refresh(session)
-        except SQLAlchemyError as exc:
-            self.db.rollback()
-            raise AppException(
-                status_code=500,
-                code="DATABASE_ERROR",
-                message="스트리밍 시작 명령을 저장하지 못했습니다.",
-            ) from exc
+        self._record_control_audit(
+            action="STREAM_START",
+            result="QUEUED",
+            actor_user_id=actor_user_id,
+            camera=camera,
+        )
+        self._commit_control_transaction("스트리밍 시작 명령을 저장하지 못했습니다.")
+        self.db.refresh(session)
 
         return StreamControlResponse(
             camera_id=camera.camera_id,
@@ -328,17 +354,37 @@ class StreamService:
             message="Stream start was queued",
         )
 
-    async def stop_stream(self, camera_id: str) -> StreamControlResponse:
+    async def stop_stream(
+        self,
+        camera_id: str,
+        *,
+        actor_user_id: int | None = None,
+    ) -> StreamControlResponse:
         async with _stream_operation_lock(camera_id):
-            return await self._stop_stream_locked(camera_id)
+            return await self._stop_stream_locked(camera_id, actor_user_id)
 
-    async def _stop_stream_locked(self, camera_id: str) -> StreamControlResponse:
+    async def _stop_stream_locked(
+        self,
+        camera_id: str,
+        actor_user_id: int | None,
+    ) -> StreamControlResponse:
         camera = self._get_camera_for_update(camera_id)
         latest_session = self._get_latest_session(camera.id)
         now = datetime.now(UTC).replace(tzinfo=None)
 
         if camera.desired_status == CameraStatus.STOPPED.value:
-            self.db.rollback()
+            if actor_user_id is None:
+                self.db.rollback()
+            else:
+                self._record_control_audit(
+                    action="STREAM_STOP",
+                    result="NOOP",
+                    actor_user_id=actor_user_id,
+                    camera=camera,
+                )
+                self._commit_control_transaction(
+                    "스트리밍 중지 감사 로그를 저장하지 못했습니다."
+                )
             return StreamControlResponse(
                 camera_id=camera.camera_id,
                 status=CameraStatus.STOPPED.value,
@@ -348,32 +394,29 @@ class StreamService:
                 message="Stream is already stopped",
             )
 
-        try:
-            camera.status = CameraStatus.STOPPED.value
-            camera.desired_status = CameraStatus.STOPPED.value
-            camera.operation_version += 1
-            camera.updated_at = now
+        camera.status = CameraStatus.STOPPED.value
+        camera.desired_status = CameraStatus.STOPPED.value
+        camera.operation_version += 1
+        camera.updated_at = now
 
-            if latest_session and latest_session.status in (
-                StreamSessionStatus.STARTING.value,
-                StreamSessionStatus.RUNNING.value,
-                StreamSessionStatus.FAILED.value,
-            ):
-                latest_session.status = StreamSessionStatus.STOPPED.value
-                if latest_session.stopped_at is None:
-                    latest_session.stopped_at = now
-                latest_session.updated_at = now
+        if latest_session and latest_session.status in (
+            StreamSessionStatus.STARTING.value,
+            StreamSessionStatus.RUNNING.value,
+            StreamSessionStatus.FAILED.value,
+        ):
+            latest_session.status = StreamSessionStatus.STOPPED.value
+            if latest_session.stopped_at is None:
+                latest_session.stopped_at = now
+            latest_session.updated_at = now
 
-            self._enqueue_command(camera, "STOP")
-
-            self.db.commit()
-        except SQLAlchemyError:
-            self.db.rollback()
-            raise AppException(
-                status_code=500,
-                code="DATABASE_ERROR",
-                message="스트리밍 중지 후 DB 갱신에 실패했습니다.",
-            )
+        self._enqueue_command(camera, "STOP")
+        self._record_control_audit(
+            action="STREAM_STOP",
+            result="QUEUED",
+            actor_user_id=actor_user_id,
+            camera=camera,
+        )
+        self._commit_control_transaction("스트리밍 중지 후 DB 갱신에 실패했습니다.")
 
         return StreamControlResponse(
             camera_id=camera.camera_id,
@@ -433,15 +476,10 @@ class StreamService:
 
     def handle_callback(self, payload: StreamCallbackRequest) -> None:
         camera = self._get_camera_or_404(payload.camera_id)
-        if payload.operation_version is None:
-            if camera.operation_version > 0:
-                logger.warning(
-                    "ignored unversioned stream callback camera=%s current_version=%s",
-                    camera.camera_id,
-                    camera.operation_version,
-                )
-                return
-        elif payload.operation_version != camera.operation_version:
+        if not is_current_operation(
+            current_version=camera.operation_version,
+            callback_version=payload.operation_version,
+        ):
             logger.info(
                 "ignored stale stream callback camera=%s callback_version=%s current_version=%s",
                 camera.camera_id,
@@ -453,17 +491,17 @@ class StreamService:
         now = datetime.now(UTC).replace(tzinfo=None)
 
         media_status = self._validate_media_status(payload.status)
-        if (
-            camera.desired_status == CameraStatus.STOPPED.value
-            and media_status in ACTIVE_MEDIA_STATUSES
+        if conflicts_with_desired_state(
+            desired_status=camera.desired_status,
+            media_status=media_status,
         ):
             logger.info(
                 "ignored callback that conflicts with desired STOPPED state camera=%s",
                 camera.camera_id,
             )
             return
-        new_camera_status = self._map_media_status_to_camera_status(media_status)
-        new_session_status = self._map_media_status_to_session_status(media_status)
+        new_camera_status = camera_status_for(media_status).value
+        new_session_status = session_status_for(media_status).value
 
         camera.status = new_camera_status
         camera.updated_at = now
@@ -471,7 +509,10 @@ class StreamService:
         if latest_session:
             latest_session.status = new_session_status
             latest_session.updated_at = now
-            if media_status in ("STOPPED", "FAILED") and latest_session.stopped_at is None:
+            if (
+                is_terminal_media_status(media_status)
+                and latest_session.stopped_at is None
+            ):
                 latest_session.stopped_at = now
 
         try:
