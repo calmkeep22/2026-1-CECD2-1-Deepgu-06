@@ -121,3 +121,47 @@ async def test_media_client_uses_shared_error_mapping_for_stop():
     assert exc_info.value.status_code == 502
     assert exc_info.value.code == "MEDIA_SERVER_STOP_FAILED"
     assert "503" in exc_info.value.message
+
+
+@pytest.mark.asyncio
+async def test_media_client_reuses_injected_http_client():
+    request_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal request_count
+        request_count += 1
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {
+                    "status": "STOPPED",
+                    "hls_url": "",
+                    "running": False,
+                    "playlist_exists": False,
+                    "playlist_ready": False,
+                    "playlist_path": None,
+                },
+            },
+            request=request,
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = MediaServerClient(client=http_client)
+        await client.get_stream_status("camera-01")
+        await client.get_stream_status("camera-02")
+
+        assert http_client.is_closed is False
+
+    assert request_count == 2
+    assert http_client.is_closed is True
+
+
+@pytest.mark.asyncio
+async def test_media_client_rejects_conflicting_http_dependencies():
+    async with httpx.AsyncClient() as http_client:
+        with pytest.raises(ValueError, match="transport and client"):
+            MediaServerClient(
+                transport=httpx.MockTransport(lambda _: httpx.Response(200)),
+                client=http_client,
+            )
