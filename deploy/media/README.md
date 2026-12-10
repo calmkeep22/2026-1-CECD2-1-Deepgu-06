@@ -27,6 +27,11 @@ sudo ./collect-performance-stats.sh 600 1 ./performance-results/viewers-1-run-1
 보안 그룹에서는 백엔드 EC2 보안 그룹만 소스로 허용한다. 모든 제어 요청은 HMAC 서명을 추가로 검증한다.
 서명에 포함된 nonce는 `REDIS_URL`의 Redis에 TTL과 함께 원자적으로 기록한다. 운영에서는
 모든 Media API 인스턴스가 같은 Redis를 사용해야 재전송 방지 상태가 공유된다.
+스트림 등록 정보, 마지막 operation version, Backend 콜백 재시도 상태도 같은 Redis에 저장한다.
+카메라별 분산 잠금과 TTL이 있는 callback claim으로 여러 Media API 인스턴스가 동일 상태 콜백을
+동시에 전송하지 않게 한다. 동일한 MediaMTX를 제어하는 Media API 복제본은 반드시 같은 Redis를
+사용해야 한다. MediaMTX 자체를 여러 호스트로 분산하는 경우에는 공용 Redis뿐 아니라 스트림 소유
+호스트로 제어 요청을 라우팅하는 별도 구성이 필요하다.
 
 - `docker-stats-*.csv`: 컨테이너별 CPU, 메모리, 네트워크/블록 I/O, 프로세스 수
 - `mediamtx-metrics-*.prom`: 활성 경로·리더·바이트 카운터 등을 포함한 MediaMTX 지표

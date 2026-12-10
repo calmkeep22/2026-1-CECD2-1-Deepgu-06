@@ -1,58 +1,30 @@
 import logging
 import random
 import time
-from dataclasses import dataclass
-from threading import Lock
 
 from app.clients.backend_callback_client import BackendCallbackClient
 from app.clients.mediamtx_client import MediaMtxClient, MediaMTXProbeError
 from app.core.config import settings
+from app.registry.stream_registry import (
+    DeliveryClaim,
+    StreamRegistration,
+    StreamRegistryUnavailable,
+    create_stream_registry,
+)
 
 
 logger = logging.getLogger(__name__)
 _mediamtx_client = MediaMtxClient()
 _callback_client = BackendCallbackClient()
-
-
-@dataclass
-class StreamRegistration:
-    stream_key: str
-    callback_url: str
-    operation_id: str
-    operation_version: int
-    hls_url: str
-    observed_status: str | None = None
-    delivered_status: str | None = None
-    retry_count: int = 0
-    next_retry_at: float = 0.0
-
-    def observe(self, status: str) -> None:
-        if self.observed_status == status:
-            return
-        self.observed_status = status
-        self.retry_count = 0
-        self.next_retry_at = 0.0
-
-    def delivery_is_due(self, status: str, now: float) -> bool:
-        return self.delivered_status != status and now >= self.next_retry_at
-
-    def record_delivery(self, status: str, *, delivered: bool, now: float) -> None:
-        if delivered:
-            self.delivered_status = status
-            self.retry_count = 0
-            self.next_retry_at = 0.0
-            return
-        self.retry_count += 1
-        self.next_retry_at = now + _retry_delay_seconds(self.retry_count)
-
-
-_registry: dict[str, StreamRegistration] = {}
-_operation_versions: dict[str, int] = {}
-_lock = Lock()
+_stream_registry = create_stream_registry()
 
 
 def _check_active(stream_key: str) -> bool:
     return _mediamtx_client.is_path_active(stream_key)
+
+
+def stream_registry_ready() -> bool:
+    return _stream_registry.ping()
 
 
 def send_callback(
@@ -81,31 +53,39 @@ def _retry_delay_seconds(retry_count: int) -> float:
 
 
 def _deliver_status(
-    camera_id: str,
-    entry: StreamRegistration,
-    status: str,
+    claim: DeliveryClaim,
     *,
     now: float | None = None,
 ) -> bool:
+    entry = claim.registration
     if entry.operation_id or entry.operation_version:
         delivered = send_callback(
             entry.callback_url,
-            camera_id,
-            status,
+            claim.camera_id,
+            claim.status,
             entry.hls_url,
             entry.operation_id,
             entry.operation_version,
         )
     else:
         delivered = send_callback(
-            entry.callback_url, camera_id, status, entry.hls_url
+            entry.callback_url,
+            claim.camera_id,
+            claim.status,
+            entry.hls_url,
         )
     current_time = time.time() if now is None else now
-
-    with _lock:
-        if _registry.get(camera_id) is not entry:
-            return delivered
-        entry.record_delivery(status, delivered=delivered, now=current_time)
+    retry_delay = (
+        0.0
+        if delivered
+        else _retry_delay_seconds(entry.retry_count + 1)
+    )
+    _stream_registry.complete_delivery(
+        claim,
+        delivered=delivered,
+        now=current_time,
+        retry_delay=retry_delay,
+    )
     return delivered
 
 
@@ -119,39 +99,31 @@ def start_hls_stream(
     stream_key = input_url.rsplit("/", 1)[-1]
     hls_url = f"/{settings.mediamtx_rtmp_app}/{stream_key}/index.m3u8"
 
-    with _lock:
-        known_version = _operation_versions.get(camera_id, 0)
-        if operation_version and operation_version < known_version:
-            return {
-                "camera_id": camera_id,
-                "message": "stale start ignored",
-                "status": "STOPPED",
-                "running": False,
-                "hls_url": hls_url,
-                "instance_id": settings.instance_id,
-            }
-        if operation_version:
-            _operation_versions[camera_id] = operation_version
-        _registry[camera_id] = StreamRegistration(
-            stream_key=stream_key,
-            callback_url=callback_url,
-            operation_id=operation_id,
-            operation_version=operation_version,
-            hls_url=hls_url,
-        )
+    registration = StreamRegistration(
+        stream_key=stream_key,
+        callback_url=callback_url,
+        operation_id=operation_id,
+        operation_version=operation_version,
+        hls_url=hls_url,
+    )
+    if not _stream_registry.register(camera_id, registration):
+        return {
+            "camera_id": camera_id,
+            "message": "stale start ignored",
+            "status": "STOPPED",
+            "running": False,
+            "hls_url": hls_url,
+            "instance_id": settings.instance_id,
+        }
 
     try:
         is_active = _check_active(stream_key)
     except MediaMTXProbeError:
-        with _lock:
-            _registry.pop(camera_id, None)
+        _stream_registry.discard(camera_id, registration)
         raise
     status = "RUNNING" if is_active else "STARTING"
-    with _lock:
-        if camera_id in _registry:
-            # The start API response carries this state to the backend directly.
-            _registry[camera_id].observed_status = status
-            _registry[camera_id].delivered_status = status
+    # The start API response carries this state to the backend directly.
+    _stream_registry.mark_initial_status(camera_id, registration, status)
 
     return {
         "camera_id": camera_id,
@@ -183,29 +155,26 @@ def handle_mediamtx_event(path: str, event: str) -> dict:
         new_status = "RUNNING" if event == "online" else "STARTING"
 
     now = time.time()
-    callbacks: list[tuple[str, StreamRegistration]] = []
+    claims = []
+    for camera_id, entry in _stream_registry.items():
+        if entry.stream_key != stream_key:
+            continue
+        claim = _stream_registry.claim_delivery(camera_id, new_status, now)
+        if claim is not None:
+            claims.append(claim)
 
-    with _lock:
-        for camera_id, entry in _registry.items():
-            if entry.stream_key != stream_key:
-                continue
-            entry.observe(new_status)
-            if not entry.delivery_is_due(new_status, now):
-                continue
-            callbacks.append((camera_id, entry))
-
-    for camera_id, entry in callbacks:
+    for claim in claims:
         print(
-            f"[METRIC] stream_hook_event camera={camera_id} "
+            f"[METRIC] stream_hook_event camera={claim.camera_id} "
             f"status={new_status} ts={now:.3f}"
         )
-        _deliver_status(camera_id, entry, new_status, now=now)
+        _deliver_status(claim, now=now)
 
     return {
         "path": path,
         "event": event,
         "status": new_status,
-        "matched_streams": len(callbacks),
+        "matched_streams": len(claims),
     }
 
 
@@ -215,26 +184,21 @@ def stop_hls_stream(
     operation_id: str = "",
     operation_version: int = 0,
 ) -> dict:
-    with _lock:
-        known_version = _operation_versions.get(camera_id, 0)
-        if operation_version and operation_version < known_version:
-            entry = _registry.get(camera_id)
-            return {
-                "camera_id": camera_id,
-                "message": "stale stop ignored",
-                "status": "RUNNING" if entry else "STOPPED",
-                "running": bool(entry),
-                "files_cleaned": False,
-                "hls_url": (
-                    entry.hls_url
-                    if entry
-                    else f"/{settings.mediamtx_rtmp_app}/{camera_id}/index.m3u8"
-                ),
-                "instance_id": settings.instance_id,
-            }
-        if operation_version:
-            _operation_versions[camera_id] = operation_version
-        entry = _registry.pop(camera_id, None)
+    accepted, entry = _stream_registry.remove(camera_id, operation_version)
+    if not accepted:
+        return {
+            "camera_id": camera_id,
+            "message": "stale stop ignored",
+            "status": "RUNNING" if entry else "STOPPED",
+            "running": bool(entry),
+            "files_cleaned": False,
+            "hls_url": (
+                entry.hls_url
+                if entry
+                else f"/{settings.mediamtx_rtmp_app}/{camera_id}/index.m3u8"
+            ),
+            "instance_id": settings.instance_id,
+        }
 
     hls_url = (
         entry.hls_url
@@ -268,8 +232,7 @@ def stop_hls_stream(
 
 
 def get_stream_status(camera_id: str, stream_key_hint: str | None = None) -> dict:
-    with _lock:
-        entry = _registry.get(camera_id)
+    entry = _stream_registry.get(camera_id)
 
     stream_key = entry.stream_key if entry else (stream_key_hint or camera_id)
     hls_url = (
@@ -301,8 +264,7 @@ def get_stream_status(camera_id: str, stream_key_hint: str | None = None) -> dic
 
 
 def list_streams() -> dict:
-    with _lock:
-        items = list(_registry.items())
+    items = _stream_registry.items()
 
     streams = []
     for camera_id, entry in items:
@@ -319,10 +281,8 @@ def list_streams() -> dict:
 
 def reconcile_registered_streams(*, now: float | None = None) -> None:
     current_time = time.time() if now is None else now
-    with _lock:
-        items = list(_registry.items())
-
-    pending: list[tuple[str, StreamRegistration, str]] = []
+    items = _stream_registry.items()
+    pending: list[DeliveryClaim] = []
     for camera_id, entry in items:
         try:
             is_active = _check_active(entry.stream_key)
@@ -334,23 +294,22 @@ def reconcile_registered_streams(*, now: float | None = None) -> None:
             continue
         new_status = "RUNNING" if is_active else "STARTING"
 
-        with _lock:
-            if _registry.get(camera_id) is not entry:
-                continue
-            entry.observe(new_status)
-            if not entry.delivery_is_due(new_status, current_time):
-                continue
-            pending.append((camera_id, entry, new_status))
+        claim = _stream_registry.claim_delivery(camera_id, new_status, current_time)
+        if claim is not None:
+            pending.append(claim)
 
-    for camera_id, entry, status in pending:
+    for claim in pending:
         print(
-            f"[METRIC] stream_status_change camera={camera_id} "
-            f"status={status} ts={current_time:.3f}"
+            f"[METRIC] stream_status_change camera={claim.camera_id} "
+            f"status={claim.status} ts={current_time:.3f}"
         )
-        _deliver_status(camera_id, entry, status, now=current_time)
+        _deliver_status(claim, now=current_time)
 
 
 def monitor_processes() -> None:
     while True:
         time.sleep(settings.stream_monitor_interval_seconds)
-        reconcile_registered_streams()
+        try:
+            reconcile_registered_streams()
+        except StreamRegistryUnavailable:
+            logger.exception("shared stream registry unavailable during reconciliation")

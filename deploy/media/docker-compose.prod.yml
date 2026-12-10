@@ -20,7 +20,7 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:9000/health', timeout=2)"
+        - "import urllib.request; urllib.request.urlopen('http://localhost:9000/ready', timeout=2)"
       interval: 15s
       timeout: 5s
       retries: 5

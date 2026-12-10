@@ -24,11 +24,9 @@ from app.services import hls_service
 
 @pytest.fixture(autouse=True)
 def clear_stream_registry():
-    with hls_service._lock:
-        hls_service._registry.clear()
+    hls_service._stream_registry.reset()
     yield
-    with hls_service._lock:
-        hls_service._registry.clear()
+    hls_service._stream_registry.reset()
 
 
 @pytest.fixture

@@ -1,4 +1,5 @@
 from app.api import stream as stream_api
+from app.registry.stream_registry import StreamRegistryUnavailable
 
 
 def test_start_stream_builds_rtmp_url(client, monkeypatch):
@@ -64,6 +65,21 @@ def test_start_stream_maps_value_error_to_bad_request(client, monkeypatch):
 
     assert response.status_code == 400
     assert response.json()["detail"] == "invalid stream key"
+
+
+def test_start_stream_maps_registry_failure_to_service_unavailable(client, monkeypatch):
+    def raise_unavailable(*args, **kwargs):
+        raise StreamRegistryUnavailable("shared stream registry is unavailable")
+
+    monkeypatch.setattr(stream_api, "start_hls_stream", raise_unavailable)
+
+    response = client.post(
+        "/streams/camera-01/start",
+        json={"stream_key": "stream-01"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "shared stream registry is unavailable"
 
 
 def test_demo_start_launches_on_demand_publisher(monkeypatch):
