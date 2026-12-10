@@ -3,25 +3,6 @@ import pytest
 from app.services import hls_service
 
 
-class FakeResponse:
-    def __init__(self, payload=None, status_code=200):
-        self.payload = payload or {}
-        self.status_code = status_code
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            request = hls_service.httpx.Request("GET", "http://mediamtx:9997")
-            response = hls_service.httpx.Response(self.status_code, request=request)
-            raise hls_service.httpx.HTTPStatusError(
-                "request failed",
-                request=request,
-                response=response,
-            )
-
-    def json(self):
-        return self.payload
-
-
 @pytest.fixture(autouse=True)
 def clear_registry():
     with hls_service._lock:
@@ -29,37 +10,6 @@ def clear_registry():
     yield
     with hls_service._lock:
         hls_service._registry.clear()
-
-
-def test_check_active_uses_online_status(monkeypatch):
-    monkeypatch.setattr(
-        hls_service.httpx,
-        "get",
-        lambda *args, **kwargs: FakeResponse({"online": True, "ready": False}),
-    )
-
-    assert hls_service._check_active("stream-test") is True
-
-
-def test_check_active_raises_on_authentication_error(monkeypatch):
-    monkeypatch.setattr(
-        hls_service.httpx,
-        "get",
-        lambda *args, **kwargs: FakeResponse(status_code=401),
-    )
-
-    with pytest.raises(hls_service.MediaMTXProbeError, match="HTTP 401"):
-        hls_service._check_active("stream-test")
-
-
-def test_check_active_returns_false_when_path_does_not_exist(monkeypatch):
-    monkeypatch.setattr(
-        hls_service.httpx,
-        "get",
-        lambda *args, **kwargs: FakeResponse(status_code=404),
-    )
-
-    assert hls_service._check_active("stream-test") is False
 
 
 def test_start_hls_stream_registers_starting_stream(monkeypatch):
@@ -168,23 +118,6 @@ def test_hook_event_updates_once_and_is_idempotent(monkeypatch):
     assert duplicate["matched_streams"] == 0
     assert offline["matched_streams"] == 1
     assert [callback[2] for callback in callbacks] == ["RUNNING", "STARTING"]
-
-
-def test_send_callback_returns_false_for_backend_error(monkeypatch):
-    monkeypatch.setattr(
-        hls_service.httpx,
-        "post",
-        lambda *args, **kwargs: FakeResponse(status_code=500),
-    )
-
-    delivered = hls_service.send_callback(
-        "http://backend/internal/streams/callback",
-        "camera-callback",
-        "RUNNING",
-        "/live/stream-callback/index.m3u8",
-    )
-
-    assert delivered is False
 
 
 def test_failed_hook_callback_is_retried_by_reconciliation(monkeypatch):

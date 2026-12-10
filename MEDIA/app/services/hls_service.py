@@ -3,10 +3,9 @@ import random
 import time
 from threading import Lock
 
-import httpx
-
+from app.clients.backend_callback_client import BackendCallbackClient
+from app.clients.mediamtx_client import MediaMtxClient, MediaMTXProbeError
 from app.core.config import settings
-from app.core.internal_auth import signed_json_request
 
 
 _registry: dict[str, dict] = {}
@@ -14,38 +13,12 @@ _operation_versions: dict[str, int] = {}
 _lock = Lock()
 
 logger = logging.getLogger(__name__)
-
-
-class MediaMTXProbeError(RuntimeError):
-    """Raised when MediaMTX state cannot be determined."""
-
-
-def _mediamtx_path(stream_key: str) -> str:
-    return f"{settings.mediamtx_rtmp_app}/{stream_key}"
+_mediamtx_client = MediaMtxClient()
+_callback_client = BackendCallbackClient()
 
 
 def _check_active(stream_key: str) -> bool:
-    path = _mediamtx_path(stream_key)
-    try:
-        resp = httpx.get(
-            f"{settings.mediamtx_api_url}/v3/paths/get/{path}",
-            timeout=2.0,
-        )
-        resp.raise_for_status()
-        payload = resp.json()
-        if "online" in payload:
-            return bool(payload["online"])
-        if "available" in payload:
-            return bool(payload["available"])
-        return bool(payload.get("ready", False))
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 404:
-            return False
-        raise MediaMTXProbeError(
-            f"MediaMTX path check returned HTTP {exc.response.status_code}"
-        ) from exc
-    except (httpx.HTTPError, ValueError) as exc:
-        raise MediaMTXProbeError("MediaMTX path check failed") from exc
+    return _mediamtx_client.is_path_active(stream_key)
 
 
 def send_callback(
@@ -56,32 +29,14 @@ def send_callback(
     operation_id: str = "",
     operation_version: int = 0,
 ) -> bool:
-    if not callback_url:
-        return True
-    try:
-        payload = {
-            "camera_id": camera_id,
-            "status": status,
-            "hls_url": hls_url,
-            "operation_id": operation_id or None,
-            "operation_version": operation_version,
-        }
-        body, headers = signed_json_request(settings.callback_secret, callback_url, payload)
-        response = httpx.post(
-            callback_url,
-            content=body,
-            headers=headers,
-            timeout=5.0,
-        )
-        response.raise_for_status()
-        return True
-    except Exception:
-        logger.exception(
-            "backend stream callback failed camera=%s status=%s",
-            camera_id,
-            status,
-        )
-        return False
+    return _callback_client.send_stream_status(
+        callback_url=callback_url,
+        camera_id=camera_id,
+        status=status,
+        hls_url=hls_url,
+        operation_id=operation_id,
+        operation_version=operation_version,
+    )
 
 
 def _retry_delay_seconds(retry_count: int) -> float:
