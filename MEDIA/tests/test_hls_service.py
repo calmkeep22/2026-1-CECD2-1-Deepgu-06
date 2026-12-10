@@ -141,14 +141,14 @@ def test_failed_hook_callback_is_retried_by_reconciliation(monkeypatch):
     hls_service.handle_mediamtx_event("live/stream-retry", "online")
 
     entry = hls_service._registry["camera-retry"]
-    assert entry["observed_status"] == "RUNNING"
-    assert entry["delivered_status"] == "STARTING"
-    assert entry["retry_count"] == 1
+    assert entry.observed_status == "RUNNING"
+    assert entry.delivered_status == "STARTING"
+    assert entry.retry_count == 1
 
-    hls_service.reconcile_registered_streams(now=entry["next_retry_at"])
+    hls_service.reconcile_registered_streams(now=entry.next_retry_at)
 
-    assert entry["delivered_status"] == "RUNNING"
-    assert entry["retry_count"] == 0
+    assert entry.delivered_status == "RUNNING"
+    assert entry.retry_count == 0
     assert [callback[2] for callback in callbacks] == ["RUNNING", "RUNNING"]
 
 
