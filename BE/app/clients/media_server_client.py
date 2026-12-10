@@ -19,10 +19,37 @@ ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 
 
 class MediaServerClient:
-    def __init__(self, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        if transport is not None and client is not None:
+            raise ValueError("transport and client cannot be provided together")
         self.base_url = settings.media_server_base_url.rstrip("/")
         self.timeout = settings.media_server_timeout_seconds
         self.transport = transport
+        self.client = client
+
+    async def _send(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        method: str,
+        url: str,
+        body: bytes,
+        headers: dict[str, str],
+        params: dict | None,
+    ) -> httpx.Response:
+        if method == "GET":
+            return await client.get(url, headers=headers, params=params)
+        return await client.post(
+            url,
+            content=body,
+            headers=headers,
+            params=params,
+        )
 
     async def _request(
         self,
@@ -45,21 +72,30 @@ class MediaServerClient:
         )
 
         try:
-            async with httpx.AsyncClient(
-                timeout=self.timeout,
-                trust_env=False,
-                transport=self.transport,
-            ) as client:
-                if method == "GET":
-                    response = await client.get(url, headers=headers, params=params)
-                else:
-                    response = await client.post(
-                        url,
-                        content=body,
+            if self.client is not None:
+                response = await self._send(
+                    self.client,
+                    method=method,
+                    url=url,
+                    body=body,
+                    headers=headers,
+                    params=params,
+                )
+            else:
+                async with httpx.AsyncClient(
+                    timeout=self.timeout,
+                    trust_env=False,
+                    transport=self.transport,
+                ) as client:
+                    response = await self._send(
+                        client,
+                        method=method,
+                        url=url,
+                        body=body,
                         headers=headers,
                         params=params,
                     )
-                response.raise_for_status()
+            response.raise_for_status()
             if response_model is None:
                 return None
             parsed = response_model.model_validate(response.json())

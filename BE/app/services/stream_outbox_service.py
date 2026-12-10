@@ -3,6 +3,7 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from sqlalchemy import desc, or_, select
 from sqlalchemy.orm import Session
 
@@ -139,7 +140,10 @@ def _mark_failed(command_id: int, error: Exception) -> None:
         db.close()
 
 
-async def _deliver_command(command_id: int) -> None:
+async def _deliver_command(
+    command_id: int,
+    media_client: MediaServerClient,
+) -> None:
     db = SessionLocal()
     try:
         command = db.get(StreamCommandOutbox, command_id)
@@ -180,9 +184,8 @@ async def _deliver_command(command_id: int) -> None:
     finally:
         db.close()
 
-    client = MediaServerClient()
     if command_type is StreamCommandType.START:
-        media_response = await client.start_stream(
+        media_response = await media_client.start_stream(
             MediaStartRequest(
                 camera_id=camera_external_id,
                 stream_key=payload["stream_key"],
@@ -192,7 +195,7 @@ async def _deliver_command(command_id: int) -> None:
             )
         )
     else:
-        media_response = await client.stop_stream(
+        media_response = await media_client.stop_stream(
             MediaStopRequest(
                 camera_id=camera_external_id,
                 operation_id=operation_id,
@@ -250,15 +253,23 @@ async def dispatch_outbox_once() -> tuple[int, int]:
     finally:
         db.close()
 
+    if not command_ids:
+        return 0, 0
+
     delivered = 0
     failed = 0
-    for command_id in command_ids:
-        try:
-            await _deliver_command(command_id)
-            delivered += 1
-        except Exception as exc:
-            failed += 1
-            _mark_failed(command_id, exc)
+    async with httpx.AsyncClient(
+        timeout=settings.media_server_timeout_seconds,
+        trust_env=False,
+    ) as http_client:
+        media_client = MediaServerClient(client=http_client)
+        for command_id in command_ids:
+            try:
+                await _deliver_command(command_id, media_client)
+                delivered += 1
+            except Exception as exc:
+                failed += 1
+                _mark_failed(command_id, exc)
     return delivered, failed
 
 
