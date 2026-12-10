@@ -20,31 +20,6 @@ from app.services.stream_service import StreamService
 router = APIRouter(prefix="/api/cameras", tags=["streams"])
 
 
-def _check_camera_access(camera_id: str, current_user: User, db: Session) -> None:
-    """관리자가 아닌 경우 할당된 카메라인지 확인한다."""
-    access_policy = CameraAccessPolicy(db, current_user)
-    if access_policy.allows_all:
-        return
-
-    camera = access_policy.get_camera(camera_id)
-    if not camera:
-        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
-    if not access_policy.can_access(camera):
-        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
-
-
-def _get_authorized_camera(camera_id: str, current_user: User, db: Session):
-    access_policy = CameraAccessPolicy(db, current_user)
-    camera = access_policy.get_camera(camera_id)
-    if not camera:
-        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
-    if not access_policy.can_access(camera):
-        raise AppException(status_code=404, code="CAMERA_NOT_FOUND", message="카메라를 찾을 수 없습니다.")
-    if not camera.active:
-        raise AppException(status_code=409, code="CAMERA_INACTIVE", message="비활성화된 카메라입니다.")
-    return camera
-
-
 @router.post(
     "/{camera_id}/media-token",
     response_model=ApiResponse[MediaTokenResponse],
@@ -64,7 +39,10 @@ def issue_media_token(
             code="FORBIDDEN",
             message="체험 카메라만 사용할 수 있습니다.",
         )
-    camera = _get_authorized_camera(camera_id, current_user, db)
+    camera = CameraAccessPolicy(db, current_user).require_camera(
+        camera_id,
+        require_active=True,
+    )
     token, expires_at = create_media_read_token(
         user_id=current_user.id,
         camera_id=camera.camera_id,
@@ -90,7 +68,7 @@ async def start_stream(
 ):
     if getattr(current_user, "is_demo_session", False) and camera_id != settings.demo_camera_id:
         raise AppException(status_code=403, code="FORBIDDEN", message="체험 카메라만 사용할 수 있습니다.")
-    _check_camera_access(camera_id, current_user, db)
+    CameraAccessPolicy(db, current_user).require_camera(camera_id)
     service = StreamService(db)
     data = await service.start_stream(camera_id, actor_user_id=current_user.id)
     return ApiResponse(success=True, data=data)
@@ -112,7 +90,7 @@ async def stop_stream(
             code="FORBIDDEN",
             message="체험 영상은 자동으로 종료됩니다.",
         )
-    _check_camera_access(camera_id, current_user, db)
+    CameraAccessPolicy(db, current_user).require_camera(camera_id)
     service = StreamService(db)
     data = await service.stop_stream(camera_id, actor_user_id=current_user.id)
     return ApiResponse(success=True, data=data)
@@ -128,7 +106,7 @@ async def get_stream_status(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _check_camera_access(camera_id, current_user, db)
+    CameraAccessPolicy(db, current_user).require_camera(camera_id)
     service = StreamService(db)
     data = await service.get_stream_status(camera_id)
     return ApiResponse(success=True, data=data)
@@ -146,7 +124,7 @@ async def get_stream_sessions(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _check_camera_access(camera_id, current_user, db)
+    CameraAccessPolicy(db, current_user).require_camera(camera_id)
     service = StreamService(db)
     data = await service.get_stream_sessions(camera_id, page, size)
     return ApiResponse(success=True, data=data)

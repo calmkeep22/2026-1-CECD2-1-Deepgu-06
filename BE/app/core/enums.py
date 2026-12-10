@@ -15,6 +15,20 @@ class StreamSessionStatus(str, Enum):
     FAILED = "FAILED"
 
 
+class StreamCommandType(str, Enum):
+    START = "START"
+    STOP = "STOP"
+
+
+class StreamCommandStatus(str, Enum):
+    PENDING = "PENDING"
+    PROCESSING = "PROCESSING"
+    PUBLISHED = "PUBLISHED"
+    FAILED = "FAILED"
+    DEAD = "DEAD"
+    SUPERSEDED = "SUPERSEDED"
+
+
 class EventStatus(str, Enum):
     UNREVIEWED = "UNREVIEWED"
     REVIEWED = "REVIEWED"
