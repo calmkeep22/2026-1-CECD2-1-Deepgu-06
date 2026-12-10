@@ -5,6 +5,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, 
 
 from app.core.common import ApiResponse
 from app.core.config import settings
+from app.registry.stream_registry import StreamRegistryUnavailable
 from app.services.hls_service import handle_mediamtx_event
 from app.services.mediamtx_auth_service import authorize_mediamtx_request
 
@@ -39,6 +40,8 @@ def receive_mediamtx_event(
 
     try:
         data = handle_mediamtx_event(path, event)
+    except StreamRegistryUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ApiResponse(success=True, data=data)

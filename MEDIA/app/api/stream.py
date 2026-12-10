@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 from app.core.config import settings
 from app.core.internal_auth import verify_internal_request
 from app.core.common import ApiResponse
+from app.registry.stream_registry import StreamRegistryUnavailable
 from app.services.hls_service import (
     get_stream_status,
     list_streams,
@@ -71,6 +72,8 @@ def start_stream(camera_id: str, request: StartStreamRequest):
 
         return ApiResponse(success=True, data=data)
 
+    except StreamRegistryUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
@@ -94,6 +97,8 @@ def stop_stream(camera_id: str, request: StopStreamRequest | None = None):
             data = stop_hls_stream(camera_id)
         return ApiResponse(success=True, data=data)
 
+    except StreamRegistryUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
@@ -108,6 +113,8 @@ def stream_status(camera_id: str, stream_key: str | None = Query(default=None)):
         data = get_stream_status(camera_id, stream_key_hint=stream_key)
         return ApiResponse(success=True, data=data)
 
+    except StreamRegistryUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
@@ -122,6 +129,8 @@ def stream_list():
         data = list_streams()
         return ApiResponse(success=True, data=data)
 
+    except StreamRegistryUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e))
 

@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     callback_secret: str
     internal_signature_max_skew_seconds: int = 300
     redis_url: str = "redis://redis:6379/0"
+    stream_registry_key_prefix: str = "deepgu:media"
+    stream_registry_lock_seconds: int = 10
+    stream_delivery_claim_seconds: int = 15
     stream_monitor_interval_seconds: float = 30.0
     callback_retry_base_seconds: float = 1.0
     callback_retry_max_seconds: float = 30.0
@@ -79,6 +82,13 @@ class Settings(BaseSettings):
             )
         if self.internal_signature_max_skew_seconds < 30:
             raise ValueError("INTERNAL_SIGNATURE_MAX_SKEW_SECONDS must be at least 30")
+        if self.stream_registry_lock_seconds < 5:
+            raise ValueError("STREAM_REGISTRY_LOCK_SECONDS must be at least 5")
+        if self.stream_delivery_claim_seconds < self.stream_registry_lock_seconds:
+            raise ValueError(
+                "STREAM_DELIVERY_CLAIM_SECONDS must be greater than or equal to "
+                "STREAM_REGISTRY_LOCK_SECONDS"
+            )
         return self
 
 settings = Settings()

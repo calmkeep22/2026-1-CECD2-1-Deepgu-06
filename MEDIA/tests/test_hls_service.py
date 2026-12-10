@@ -5,11 +5,9 @@ from app.services import hls_service
 
 @pytest.fixture(autouse=True)
 def clear_registry():
-    with hls_service._lock:
-        hls_service._registry.clear()
+    hls_service._stream_registry.reset()
     yield
-    with hls_service._lock:
-        hls_service._registry.clear()
+    hls_service._stream_registry.reset()
 
 
 def test_start_hls_stream_registers_starting_stream(monkeypatch):
@@ -140,13 +138,16 @@ def test_failed_hook_callback_is_retried_by_reconciliation(monkeypatch):
     monkeypatch.setattr(hls_service, "_check_active", lambda _: True)
     hls_service.handle_mediamtx_event("live/stream-retry", "online")
 
-    entry = hls_service._registry["camera-retry"]
+    entry = hls_service._stream_registry.get("camera-retry")
+    assert entry is not None
     assert entry.observed_status == "RUNNING"
     assert entry.delivered_status == "STARTING"
     assert entry.retry_count == 1
 
     hls_service.reconcile_registered_streams(now=entry.next_retry_at)
 
+    entry = hls_service._stream_registry.get("camera-retry")
+    assert entry is not None
     assert entry.delivered_status == "RUNNING"
     assert entry.retry_count == 0
     assert [callback[2] for callback in callbacks] == ["RUNNING", "RUNNING"]
