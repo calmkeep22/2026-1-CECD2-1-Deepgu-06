@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     stream_registry_key_prefix: str = "deepgu:media"
     stream_registry_lock_seconds: int = 10
     stream_delivery_claim_seconds: int = 15
+    operation_result_ttl_seconds: int = 86400
+    operation_lock_seconds: int = 10
     stream_monitor_interval_seconds: float = 30.0
     callback_retry_base_seconds: float = 1.0
     callback_retry_max_seconds: float = 30.0
@@ -89,6 +91,10 @@ class Settings(BaseSettings):
                 "STREAM_DELIVERY_CLAIM_SECONDS must be greater than or equal to "
                 "STREAM_REGISTRY_LOCK_SECONDS"
             )
+        if self.operation_result_ttl_seconds < 60:
+            raise ValueError("OPERATION_RESULT_TTL_SECONDS must be at least 60")
+        if self.operation_lock_seconds < 5:
+            raise ValueError("OPERATION_LOCK_SECONDS must be at least 5")
         return self
 
 settings = Settings()

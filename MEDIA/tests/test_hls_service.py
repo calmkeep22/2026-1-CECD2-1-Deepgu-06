@@ -1,13 +1,17 @@
 import pytest
 
+from app.clients.mediamtx_client import MediaMTXProbeError
+from app.registry.operation_result_store import IdempotencyConflict
 from app.services import hls_service
 
 
 @pytest.fixture(autouse=True)
 def clear_registry():
     hls_service._stream_registry.reset()
+    hls_service._operation_result_store.reset()
     yield
     hls_service._stream_registry.reset()
+    hls_service._operation_result_store.reset()
 
 
 def test_start_hls_stream_registers_starting_stream(monkeypatch):
@@ -42,6 +46,74 @@ def test_start_hls_stream_returns_running_for_active_path(monkeypatch):
 
     assert result["status"] == "RUNNING"
     assert result["running"] is True
+
+
+def test_duplicate_start_operation_returns_cached_result(monkeypatch):
+    probes = []
+    monkeypatch.setattr(
+        hls_service,
+        "_check_active",
+        lambda stream_key: probes.append(stream_key) or False,
+    )
+
+    first = hls_service.start_hls_stream(
+        camera_id="camera-idempotent",
+        input_url="rtmp://localhost/live/stream-idempotent",
+        operation_id="operation-start-01",
+        operation_version=1,
+    )
+    duplicate = hls_service.start_hls_stream(
+        camera_id="camera-idempotent",
+        input_url="rtmp://localhost/live/stream-idempotent",
+        operation_id="operation-start-01",
+        operation_version=1,
+    )
+
+    assert duplicate == first
+    assert probes == ["stream-idempotent"]
+
+
+def test_operation_id_reuse_with_different_request_is_rejected(monkeypatch):
+    monkeypatch.setattr(hls_service, "_check_active", lambda _: False)
+    hls_service.start_hls_stream(
+        camera_id="camera-conflict",
+        input_url="rtmp://localhost/live/stream-original",
+        operation_id="operation-conflict-01",
+        operation_version=1,
+    )
+
+    with pytest.raises(IdempotencyConflict):
+        hls_service.start_hls_stream(
+            camera_id="camera-conflict",
+            input_url="rtmp://localhost/live/stream-changed",
+            operation_id="operation-conflict-01",
+            operation_version=1,
+        )
+
+
+def test_failed_start_operation_can_be_retried(monkeypatch):
+    attempts = iter([MediaMTXProbeError("temporary failure"), False])
+
+    def check_active(_):
+        result = next(attempts)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(hls_service, "_check_active", check_active)
+    request = {
+        "camera_id": "camera-retry-operation",
+        "input_url": "rtmp://localhost/live/stream-retry-operation",
+        "operation_id": "operation-retry-01",
+        "operation_version": 1,
+    }
+
+    with pytest.raises(MediaMTXProbeError):
+        hls_service.start_hls_stream(**request)
+
+    result = hls_service.start_hls_stream(**request)
+
+    assert result["status"] == "STARTING"
 
 
 def test_status_uses_stream_key_hint_after_registry_loss(monkeypatch):
@@ -89,6 +161,35 @@ def test_stop_hls_stream_removes_entry_and_sends_callback(monkeypatch):
             "/live/stream-03/index.m3u8",
         )
     ]
+
+
+def test_duplicate_stop_operation_sends_callback_once(monkeypatch):
+    callbacks = []
+    monkeypatch.setattr(hls_service, "_check_active", lambda _: False)
+    monkeypatch.setattr(
+        hls_service,
+        "send_callback",
+        lambda *args: callbacks.append(args) or True,
+    )
+    hls_service.start_hls_stream(
+        camera_id="camera-stop-idempotent",
+        input_url="rtmp://localhost/live/stream-stop-idempotent",
+        callback_url="http://backend/internal/streams/callback",
+    )
+
+    first = hls_service.stop_hls_stream(
+        "camera-stop-idempotent",
+        operation_id="operation-stop-01",
+        operation_version=2,
+    )
+    duplicate = hls_service.stop_hls_stream(
+        "camera-stop-idempotent",
+        operation_id="operation-stop-01",
+        operation_version=2,
+    )
+
+    assert duplicate == first
+    assert len(callbacks) == 1
 
 
 def test_hook_event_updates_once_and_is_idempotent(monkeypatch):

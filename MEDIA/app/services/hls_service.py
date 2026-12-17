@@ -5,6 +5,7 @@ import time
 from app.clients.backend_callback_client import BackendCallbackClient
 from app.clients.mediamtx_client import MediaMtxClient, MediaMTXProbeError
 from app.core.config import settings
+from app.registry.operation_result_store import create_operation_result_store
 from app.registry.stream_registry import (
     DeliveryClaim,
     StreamRegistration,
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 _mediamtx_client = MediaMtxClient()
 _callback_client = BackendCallbackClient()
 _stream_registry = create_stream_registry()
+_operation_result_store = create_operation_result_store()
 
 
 def _check_active(stream_key: str) -> bool:
@@ -97,6 +99,41 @@ def start_hls_stream(
     operation_version: int = 0,
 ) -> dict:
     stream_key = input_url.rsplit("/", 1)[-1]
+    if not operation_id:
+        return _start_hls_stream(
+            camera_id,
+            stream_key,
+            callback_url,
+            operation_id,
+            operation_version,
+        )
+
+    return _operation_result_store.execute(
+        operation_id,
+        {
+            "command_type": "START",
+            "camera_id": camera_id,
+            "stream_key": stream_key,
+            "callback_url": callback_url,
+            "operation_version": operation_version,
+        },
+        lambda: _start_hls_stream(
+            camera_id,
+            stream_key,
+            callback_url,
+            operation_id,
+            operation_version,
+        ),
+    )
+
+
+def _start_hls_stream(
+    camera_id: str,
+    stream_key: str,
+    callback_url: str,
+    operation_id: str,
+    operation_version: int,
+) -> dict:
     hls_url = f"/{settings.mediamtx_rtmp_app}/{stream_key}/index.m3u8"
 
     registration = StreamRegistration(
@@ -183,6 +220,25 @@ def stop_hls_stream(
     cleanup_files: bool = False,  # noqa: ARG001
     operation_id: str = "",
     operation_version: int = 0,
+) -> dict:
+    if not operation_id:
+        return _stop_hls_stream(camera_id, operation_id, operation_version)
+
+    return _operation_result_store.execute(
+        operation_id,
+        {
+            "command_type": "STOP",
+            "camera_id": camera_id,
+            "operation_version": operation_version,
+        },
+        lambda: _stop_hls_stream(camera_id, operation_id, operation_version),
+    )
+
+
+def _stop_hls_stream(
+    camera_id: str,
+    operation_id: str,
+    operation_version: int,
 ) -> dict:
     accepted, entry = _stream_registry.remove(camera_id, operation_version)
     if not accepted:
