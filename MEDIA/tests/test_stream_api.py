@@ -1,4 +1,5 @@
 from app.api import stream as stream_api
+from app.registry.operation_result_store import IdempotencyConflict
 from app.registry.stream_registry import StreamRegistryUnavailable
 
 
@@ -80,6 +81,27 @@ def test_start_stream_maps_registry_failure_to_service_unavailable(client, monke
 
     assert response.status_code == 503
     assert response.json()["detail"] == "shared stream registry is unavailable"
+
+
+def test_start_stream_maps_idempotency_conflict(client, monkeypatch):
+    def raise_conflict(*args, **kwargs):
+        raise IdempotencyConflict(
+            "operation_id was already used for a different request"
+        )
+
+    monkeypatch.setattr(stream_api, "start_hls_stream", raise_conflict)
+
+    response = client.post(
+        "/streams/camera-01/start",
+        json={
+            "stream_key": "stream-01",
+            "operation_id": "operation-01",
+            "operation_version": 1,
+        },
+    )
+
+    assert response.status_code == 409
+    assert "different request" in response.json()["detail"]
 
 
 def test_demo_start_launches_on_demand_publisher(monkeypatch):
