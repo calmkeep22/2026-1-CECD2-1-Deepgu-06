@@ -29,6 +29,14 @@ class StreamCommandStatus(str, Enum):
     SUPERSEDED = "SUPERSEDED"
 
 
+class EventNotificationStatus(str, Enum):
+    PENDING = "PENDING"
+    PROCESSING = "PROCESSING"
+    PUBLISHED = "PUBLISHED"
+    FAILED = "FAILED"
+    DEAD = "DEAD"
+
+
 class EventStatus(str, Enum):
     UNREVIEWED = "UNREVIEWED"
     REVIEWED = "REVIEWED"

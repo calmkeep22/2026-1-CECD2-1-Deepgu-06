@@ -26,6 +26,7 @@ from app.core.exceptions import add_exception_handlers
 from app.core.client_ip import get_client_ip
 from app.core.request_context import client_ip_context, request_id_context
 from app.core.redis_health import check_redis_connection
+from app.services.event_outbox_service import run_event_outbox_loop
 from app.services.stream_recovery_service import run_stream_reconciliation_loop
 from app.services.stream_outbox_service import run_outbox_loop
 
@@ -36,11 +37,13 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     recovery_task = None
-    outbox_task = None
+    stream_outbox_task = None
+    event_outbox_task = None
     if settings.stream_reconcile_enabled and settings.APP_ENV.lower() != "test":
         recovery_task = asyncio.create_task(run_stream_reconciliation_loop())
     if settings.APP_ENV.lower() != "test":
-        outbox_task = asyncio.create_task(run_outbox_loop())
+        stream_outbox_task = asyncio.create_task(run_outbox_loop())
+        event_outbox_task = asyncio.create_task(run_event_outbox_loop())
     try:
         yield
     finally:
@@ -48,10 +51,14 @@ async def lifespan(_app: FastAPI):
             recovery_task.cancel()
             with suppress(asyncio.CancelledError):
                 await recovery_task
-        if outbox_task is not None:
-            outbox_task.cancel()
+        if stream_outbox_task is not None:
+            stream_outbox_task.cancel()
             with suppress(asyncio.CancelledError):
-                await outbox_task
+                await stream_outbox_task
+        if event_outbox_task is not None:
+            event_outbox_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await event_outbox_task
 
 
 app = FastAPI(title=settings.APP_NAME, lifespan=lifespan)

@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.exceptions import AppException
 from app.models.event import Event
+from app.models.event_notification_outbox import EventNotificationOutbox
 from app.schemas.event import EventCreateRequest
 from app.services import event_service
 from app.services.event_service import EventService
@@ -26,6 +27,7 @@ def configure_event_queries(db, *, existing_event=None):
 
 def test_create_event_payload_uploads_video_and_thumbnails(db, monkeypatch):
     configure_event_queries(db)
+    db.flush.side_effect = lambda: setattr(db.add.call_args.args[0], "id", 101)
     payload = EventCreateRequest(
         camera_id="camera-01",
         detected_at=datetime(2026, 1, 1, 12, 0, 0),
@@ -57,7 +59,21 @@ def test_create_event_payload_uploads_video_and_thumbnails(db, monkeypatch):
     assert result.event.s3_key == "videos/event.mp4"
     assert json.loads(result.event.thumbnail_s3_keys) == ["thumbs/1.jpg", "thumbs/2.jpg"]
     assert result.event.ai_event_id == "ai-event-01"
-    db.add.assert_called_once_with(result.event)
+    assert db.add.call_count == 2
+    assert db.add.call_args_list[0].args[0] is result.event
+    notification = db.add.call_args_list[1].args[0]
+    assert isinstance(notification, EventNotificationOutbox)
+    assert notification.event_id == 101
+    assert notification.camera_id == "camera-01"
+    assert json.loads(notification.payload) == {
+        "event_id": 101,
+        "ai_event_id": "ai-event-01",
+        "camera_id": "camera-01",
+        "anomaly_type": "fight",
+        "confidence": 0.93,
+        "detected_at": "2026-01-01T12:00:00",
+    }
+    db.flush.assert_called_once()
     db.commit.assert_called_once()
     db.refresh.assert_called_once_with(result.event)
 
@@ -114,7 +130,7 @@ def test_create_event_payload_returns_winner_after_concurrent_insert(db, monkeyp
     winner_query = MagicMock()
     winner_query.filter.return_value.first.return_value = winner
     db.query.side_effect = [camera_query, missing_event_query, winner_query]
-    db.commit.side_effect = IntegrityError("insert", {}, Exception("duplicate"))
+    db.flush.side_effect = IntegrityError("insert", {}, Exception("duplicate"))
     monkeypatch.setattr(
         "app.services.event_service.s3_client.upload_event_video",
         lambda *args: "videos/loser.mp4",

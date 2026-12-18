@@ -12,6 +12,7 @@ from app.core.exceptions import AppException
 from app.models.camera import Camera
 from app.models.event import Event
 from app.schemas.event import EventCreateRequest
+from app.services.event_outbox_service import add_event_notification
 
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,26 @@ class EventCreateResult:
 
 class EventService:
     ALLOWED_STATUSES = {s.value for s in EventStatus}
+
+    @staticmethod
+    def _notification_payload(event: Event) -> dict:
+        return {
+            "event_id": event.id,
+            "ai_event_id": event.ai_event_id,
+            "camera_id": event.camera_id,
+            "anomaly_type": event.anomaly_type,
+            "confidence": event.confidence,
+            "detected_at": event.detected_at.isoformat(),
+        }
+
+    @staticmethod
+    def _add_notification(db: Session, event: Event) -> None:
+        add_event_notification(
+            db,
+            event_id=event.id,
+            camera_id=event.camera_id,
+            payload=EventService._notification_payload(event),
+        )
 
     @staticmethod
     def _cleanup_uploaded_objects(s3_keys: list[str]) -> None:
@@ -83,6 +104,8 @@ class EventService:
         )
         db.add(event)
         try:
+            db.flush()
+            EventService._add_notification(db, event)
             db.commit()
         except IntegrityError as exc:
             db.rollback()
@@ -158,6 +181,8 @@ class EventService:
         )
         db.add(event)
         try:
+            db.flush()
+            EventService._add_notification(db, event)
             db.commit()
         except IntegrityError as exc:
             db.rollback()

@@ -114,12 +114,6 @@ async def create_event(
     )
     event = EventService.create(db, payload, video_bytes)
     print(f"[METRIC] event_received camera={camera_id} confidence={confidence:.3f} ts={t_recv:.3f}")
-    await broadcast_event(camera_id, {
-        "camera_id": camera_id,
-        "anomaly_type": anomaly_type,
-        "confidence": confidence,
-        "detected_at": detected_at.isoformat(),
-    })
     return success_response(EventItem.model_validate(event).model_dump())
 
 
@@ -192,17 +186,10 @@ async def create_event_payloads(
             thumbnail_bytes_list=thumbnail_bytes_list,
         )
         if create_result.created:
-            t_broadcast = time.time()
-            await broadcast_event(command.payload.camera_id, {
-                "camera_id": command.payload.camera_id,
-                "anomaly_type": command.payload.anomaly_type,
-                "confidence": command.payload.confidence,
-                "detected_at": command.payload.detected_at.isoformat(),
-                "_ts": t_broadcast,
-            })
+            t_queued = time.time()
             print(
-                f"[METRIC] event_payload_received camera={command.payload.camera_id} "
-                f"confidence={command.payload.confidence:.3f} ts={t_broadcast:.3f}"
+                f"[METRIC] event_payload_queued camera={command.payload.camera_id} "
+                f"confidence={command.payload.confidence:.3f} ts={t_queued:.3f}"
             )
         created.append(
             {
