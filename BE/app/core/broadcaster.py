@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import re
@@ -18,6 +19,17 @@ _redis = Redis.from_url(
     socket_timeout=(settings.sse_stream_block_ms / 1000) + 5,
 )
 _STREAM_ID = re.compile(r"^(?:\$|\d+-\d+)$")
+_PUBLISH_ONCE_SCRIPT = """
+local existing = redis.call('GET', KEYS[1])
+if existing then
+    return existing
+end
+local stream_id = redis.call(
+    'XADD', KEYS[2], 'MAXLEN', '~', ARGV[1], '*', 'data', ARGV[2]
+)
+redis.call('SET', KEYS[1], stream_id, 'EX', ARGV[3])
+return stream_id
+"""
 
 
 def _stream_key(camera_id: str) -> str:
@@ -42,6 +54,39 @@ async def broadcast(camera_id: str, data: dict) -> str:
         )
     except RedisError as exc:
         logger.exception("failed to persist SSE event camera=%s", camera_id)
+        raise AppException(
+            503,
+            "SSE_EVENT_UNAVAILABLE",
+            "실시간 알림을 저장하지 못했습니다.",
+        ) from exc
+    return str(event_id)
+
+
+async def broadcast_once(
+    camera_id: str,
+    data: dict,
+    *,
+    idempotency_key: str,
+) -> str:
+    digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
+    marker_key = f"deepgu:event-published:{digest}"
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    try:
+        event_id = await _redis.eval(
+            _PUBLISH_ONCE_SCRIPT,
+            2,
+            marker_key,
+            _stream_key(camera_id),
+            settings.sse_stream_maxlen,
+            payload,
+            settings.event_publish_idempotency_ttl_seconds,
+        )
+    except RedisError as exc:
+        logger.exception(
+            "failed to publish SSE event idempotently camera=%s key=%s",
+            camera_id,
+            idempotency_key,
+        )
         raise AppException(
             503,
             "SSE_EVENT_UNAVAILABLE",

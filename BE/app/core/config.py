@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     outbox_max_retries: int = 8
     outbox_retry_base_seconds: float = 1.0
     outbox_retry_max_seconds: float = 300.0
+    event_publish_idempotency_ttl_seconds: int = 7 * 24 * 60 * 60
 
     app_base_url: str = "http://localhost:8000"
     callback_secret: str
@@ -134,6 +135,10 @@ class Settings(BaseSettings):
             raise ValueError("OUTBOX_LEASE_SECONDS must be at least 10")
         if self.outbox_max_retries < 1:
             raise ValueError("OUTBOX_MAX_RETRIES must be at least 1")
+        if self.event_publish_idempotency_ttl_seconds < 3600:
+            raise ValueError(
+                "EVENT_PUBLISH_IDEMPOTENCY_TTL_SECONDS must be at least 3600"
+            )
         if self.demo_enabled and not self.demo_user_email.strip():
             raise ValueError("DEMO_USER_EMAIL must not be empty when demo mode is enabled")
         return self
