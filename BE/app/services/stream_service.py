@@ -170,7 +170,14 @@ class StreamService:
         hls_url: str,
         now: datetime,
     ) -> tuple[StreamSession | None, bool]:
-        """Make the database reflect authoritative media-server state."""
+        """Make the database reflect media-server state without reviving a stopped camera."""
+        if conflicts_with_desired_state(
+            desired_status=camera.desired_status,
+            media_status=media_status,
+        ):
+            # A publisher can keep sending after a stop, so its path stays active.
+            media_status = MediaStatus.STOPPED
+
         new_camera_status = camera_status_for(media_status).value
         changed = camera.status != new_camera_status
         if changed:
