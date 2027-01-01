@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.broadcaster import broadcast_once
 from app.core.config import settings
-from app.core.database import SessionLocal
+from app.core.database import BackgroundSessionLocal
 from app.core.enums import EventNotificationStatus
 from app.models.event_notification_outbox import EventNotificationOutbox
 
@@ -90,7 +90,7 @@ def _claim_due_notifications(db: Session) -> list[int]:
 
 
 def _mark_failed(notification_id: int, error: Exception) -> None:
-    db = SessionLocal()
+    db = BackgroundSessionLocal()
     try:
         notification = db.get(EventNotificationOutbox, notification_id)
         if notification is None or notification.status in TERMINAL_STATUSES:
@@ -129,7 +129,7 @@ def _mark_failed(notification_id: int, error: Exception) -> None:
 
 
 async def _deliver_notification(notification_id: int) -> None:
-    db = SessionLocal()
+    db = BackgroundSessionLocal()
     try:
         notification = db.get(EventNotificationOutbox, notification_id)
         if (
@@ -149,7 +149,7 @@ async def _deliver_notification(notification_id: int) -> None:
         idempotency_key=f"event-notification:{event_id}",
     )
 
-    db = SessionLocal()
+    db = BackgroundSessionLocal()
     try:
         notification = db.get(EventNotificationOutbox, notification_id)
         if (
@@ -167,7 +167,7 @@ async def _deliver_notification(notification_id: int) -> None:
 
 
 async def dispatch_event_outbox_once() -> tuple[int, int]:
-    db = SessionLocal()
+    db = BackgroundSessionLocal()
     try:
         notification_ids = _claim_due_notifications(db)
     finally:

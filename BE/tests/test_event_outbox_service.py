@@ -47,7 +47,7 @@ async def test_deliver_notification_marks_published(monkeypatch):
     write_db = MagicMock()
     write_db.get.return_value = notification
     sessions = iter([read_db, write_db])
-    monkeypatch.setattr(event_outbox_service, "SessionLocal", lambda: next(sessions))
+    monkeypatch.setattr(event_outbox_service, "BackgroundSessionLocal", lambda: next(sessions))
     publish = AsyncMock(return_value="1700000000000-0")
     monkeypatch.setattr(event_outbox_service, "broadcast_once", publish)
 
@@ -79,7 +79,7 @@ def test_mark_failed_moves_exhausted_notification_to_dead(monkeypatch):
     )
     db = MagicMock()
     db.get.return_value = notification
-    monkeypatch.setattr(event_outbox_service, "SessionLocal", lambda: db)
+    monkeypatch.setattr(event_outbox_service, "BackgroundSessionLocal", lambda: db)
     monkeypatch.setattr(event_outbox_service.settings, "outbox_max_retries", 8)
 
     event_outbox_service._mark_failed(1, RuntimeError("redis unavailable"))

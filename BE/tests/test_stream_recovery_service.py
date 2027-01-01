@@ -18,7 +18,7 @@ async def test_reconcile_registers_every_active_stream(monkeypatch):
     service = MagicMock()
     service.recover_stream_registration = recover_stream
 
-    monkeypatch.setattr(stream_recovery_service, "SessionLocal", lambda: db)
+    monkeypatch.setattr(stream_recovery_service, "BackgroundSessionLocal", lambda: db)
     monkeypatch.setattr(stream_recovery_service, "StreamService", lambda _: service)
     monkeypatch.setattr(stream_recovery_service, "_reconciliation_leader", lambda: nullcontext(True))
 
@@ -36,7 +36,7 @@ async def test_reconcile_registers_every_active_stream(monkeypatch):
 async def test_reconcile_survives_database_failure(monkeypatch):
     db = MagicMock()
     db.execute.side_effect = SQLAlchemyError("database unavailable")
-    monkeypatch.setattr(stream_recovery_service, "SessionLocal", lambda: db)
+    monkeypatch.setattr(stream_recovery_service, "BackgroundSessionLocal", lambda: db)
     monkeypatch.setattr(stream_recovery_service, "_reconciliation_leader", lambda: nullcontext(True))
 
     recovered, failed = await stream_recovery_service.reconcile_active_streams_once()
@@ -49,7 +49,7 @@ async def test_reconcile_survives_database_failure(monkeypatch):
 @pytest.mark.asyncio
 async def test_reconcile_skips_cycle_on_non_leader_instance(monkeypatch):
     db_factory = MagicMock()
-    monkeypatch.setattr(stream_recovery_service, "SessionLocal", db_factory)
+    monkeypatch.setattr(stream_recovery_service, "BackgroundSessionLocal", db_factory)
     monkeypatch.setattr(stream_recovery_service, "_reconciliation_leader", lambda: nullcontext(False))
 
     assert await stream_recovery_service.reconcile_active_streams_once() == (0, 0)

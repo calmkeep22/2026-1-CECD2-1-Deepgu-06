@@ -6,7 +6,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
-from app.core.database import SessionLocal, engine
+from app.core.database import BackgroundSessionLocal, background_engine
 from app.core.enums import CameraStatus
 from app.core.exceptions import AppException
 from app.models.camera import Camera
@@ -24,7 +24,7 @@ RECOVERABLE_CAMERA_STATUSES = {
 @contextmanager
 def _reconciliation_leader():
     """Elect one backend instance per cycle using a MySQL advisory lock."""
-    connection = engine.connect()
+    connection = background_engine.connect()
     acquired = False
     try:
         acquired = connection.execute(
@@ -45,7 +45,7 @@ def _reconciliation_leader():
 
 
 async def _reconcile_as_leader() -> tuple[int, int]:
-    db = SessionLocal()
+    db = BackgroundSessionLocal()
     try:
         camera_ids = list(
             db.execute(

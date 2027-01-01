@@ -154,3 +154,41 @@ def test_event_payload_validates_all_uploads_before_creating(client, monkeypatch
     assert response.status_code == 415
     assert response.json()["error"]["code"] == "UNSUPPORTED_UPLOAD_TYPE"
     create_event.assert_not_called()
+
+
+def test_slow_event_creation_does_not_stall_other_requests(client, monkeypatch, slow_call):
+    monkeypatch.setattr(internal_api.settings, "callback_secret", "expected-secret")
+    monkeypatch.setattr(internal_api.EventService, "create", slow_call.call)
+
+    assert slow_call.lets_others_through(
+        lambda: client.post(
+            "/internal/events",
+            headers={"X-Callback-Secret": "expected-secret"},
+            data={
+                "camera_id": "camera-01",
+                "detected_at": "2026-12-04T12:00:00",
+                "anomaly_type": "fight",
+                "confidence": "0.9",
+            },
+        )
+    )
+
+
+def test_slow_event_payload_does_not_stall_other_requests(client, monkeypatch, slow_call):
+    monkeypatch.setattr(internal_api.settings, "callback_secret", "expected-secret")
+    monkeypatch.setattr(
+        internal_api.EventService, "create_from_event_payload", slow_call.call
+    )
+    payload = {
+        "stream_id": "camera-01",
+        "generated_at": "2026-12-04T12:00:00",
+        "events": [{"event_id": "ai-event-01", "confidence": 0.95}],
+    }
+
+    assert slow_call.lets_others_through(
+        lambda: client.post(
+            "/internal/event-payloads",
+            headers={"X-Callback-Secret": "expected-secret"},
+            files={"payload": (None, json.dumps(payload), "application/json")},
+        )
+    )

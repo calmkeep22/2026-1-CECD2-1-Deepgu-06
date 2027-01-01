@@ -87,7 +87,9 @@ header. The backend stores only a hash of that random ticket in Redis, expires
 it after `SSE_TOKEN_EXPIRE_SECONDS`, and atomically consumes it on connection.
 Reusing the same ticket is rejected. SSE connections are periodically closed
 after `SSE_CONNECTION_MAX_SECONDS` so reconnects re-check the user's current
-account and camera permissions with a newly issued ticket.
+account and camera permissions with a newly issued ticket. The check returns
+its database connection before the stream starts, so open streams do not use up
+the connection pool that every other request shares.
 
 Delivered events are retained in a bounded Redis Stream. The browser stores
 the last SSE event ID for each camera and supplies it on reconnect, allowing
@@ -102,7 +104,8 @@ versions are checked at every boundary. Administrators can inspect counts and
 the oldest pending command at `GET /api/ops/summary`.
 All backend replicas may run the reconciliation loop; a MySQL advisory lock
 elects only one replica for each cycle, so replicas do not multiply Media API
-polls or issue competing recovery commands.
+polls or issue competing recovery commands. The background loops have their own
+database connection pool, so a burst of requests cannot hold them up.
 
 Backend↔Media and AI/Media→Backend control requests use HMAC signatures over
 the timestamp, nonce, method, path and exact body hash. Redis rejects reused
