@@ -85,7 +85,10 @@ def analyze_buffered_frames(
 
 def post_event_payload(payload: Dict):
     """Forward an event payload to the configured backend endpoint."""
-    return stream_worker._post_payload(payload)
+    response = stream_worker._post_payload(payload)
+    for event in payload.get('events', []):
+        stream_worker._remember_event(event, _SENT_CACHE)
+    return response
 
 
 __all__ = [

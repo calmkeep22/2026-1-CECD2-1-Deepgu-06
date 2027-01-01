@@ -15,6 +15,7 @@ COPY requirements-worker.txt ./requirements-worker.txt
 RUN pip install --no-cache-dir -r requirements-worker.txt
 
 COPY worker_event_payload.py ./worker_event_payload.py
+COPY event_outbox.py ./event_outbox.py
 COPY internal_auth.py ./internal_auth.py
 COPY slowfast ./slowfast
 
