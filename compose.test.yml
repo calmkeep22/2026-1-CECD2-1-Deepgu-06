@@ -25,8 +25,23 @@ services:
     networks:
       - deepgu-test
 
+  redis-test:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    networks:
+      - deepgu-test
+
   mediamtx-test:
-    image: bluenviron/mediamtx:1.21.3
+    # Production image: it adds the curl that the online/offline hooks run.
+    build:
+      context: ./deploy/media
+      dockerfile: mediamtx.Dockerfile
+    environment:
+      CALLBACK_SECRET: local-test-callback-secret
     volumes:
       - ./test-infra/mediamtx.yml:/mediamtx.yml:ro
     ports:
@@ -39,10 +54,12 @@ services:
       - deepgu-test
 
   media-test:
+    image: deepgu-media:test
     build:
       context: ./MEDIA
     environment:
-      APP_ENV: test
+      # "test" would skip request signing and keep stream state in memory.
+      APP_ENV: integration
       APP_HOST: 0.0.0.0
       APP_PORT: 9000
       INSTANCE_ID: media-test-1
@@ -52,8 +69,59 @@ services:
       RTMP_HOST: mediamtx-test
       RTMP_PORT: 1935
       RTMP_APP: live
+      REDIS_URL: redis://redis-test:6379/0
+      # The periodic check would hide a broken hook, so keep it out of the way.
+      STREAM_MONITOR_INTERVAL_SECONDS: 300
     ports:
       - "19000:9000"
+    depends_on:
+      mediamtx-test:
+        condition: service_started
+      redis-test:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/ready', timeout=2)"
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    networks:
+      - deepgu-test
+
+  # Publishes a generated test pattern, so no video file is needed.
+  synthetic-publisher:
+    profiles:
+      - streaming
+    image: deepgu-media:test
+    build:
+      context: ./MEDIA
+    entrypoint:
+      - ffmpeg
+    command:
+      - -hide_banner
+      - -loglevel
+      - warning
+      - -re
+      - -f
+      - lavfi
+      - -i
+      - testsrc2=size=640x360:rate=24
+      - -c:v
+      - libx264
+      - -preset
+      - veryfast
+      - -tune
+      - zerolatency
+      - -pix_fmt
+      - yuv420p
+      - -g
+      - "24"
+      - -f
+      - flv
+      - rtmp://mediamtx-test:1935/live/${TEST_STREAM_KEY:-integration-stream}
     depends_on:
       - mediamtx-test
     networks:
@@ -110,7 +178,8 @@ services:
       - -c
       - alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000
     environment:
-      APP_ENV: test
+      # "test" would turn off the outbox loop that delivers start and stop.
+      APP_ENV: integration
       APP_HOST: 0.0.0.0
       APP_PORT: 8000
       DB_HOST: mysql-test
@@ -123,6 +192,12 @@ services:
       APP_BASE_URL: http://backend-test:8000
       CALLBACK_SECRET: local-test-callback-secret
       JWT_SECRET_KEY: local-test-jwt-secret
+      MEDIA_TOKEN_SECRET: local-test-media-token-secret
+      REDIS_URL: redis://redis-test:6379/0
+      # Periodic recovery would hide a lost callback, so keep it out of the way.
+      STREAM_RECONCILE_INTERVAL_SECONDS: 300
+      # Load scripts log in many users from one address.
+      LOGIN_IP_LIMIT: 1000
       AWS_REGION: ap-northeast-2
       S3_BUCKET_NAME: ""
     ports:
@@ -130,8 +205,19 @@ services:
     depends_on:
       mysql-test:
         condition: service_healthy
+      redis-test:
+        condition: service_healthy
       media-test:
         condition: service_started
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"
+      interval: 2s
+      timeout: 5s
+      retries: 45
     networks:
       - deepgu-test
 

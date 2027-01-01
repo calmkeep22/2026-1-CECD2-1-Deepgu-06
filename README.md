@@ -273,7 +273,15 @@ alembic check
 
 #### 로컬 테스트 환경
 
-AWS 없이 MySQL, MediaMTX, 미디어 서버와 백엔드를 격리된 로컬 환경에서 실행할 수 있습니다. 로컬 MP4를 실제 RTMP로 송출하는 통합 테스트는 다음 명령 하나로 실행합니다.
+AWS 없이 MySQL, Redis, MediaMTX, 미디어 서버와 백엔드를 격리된 환경에서 실행할 수 있습니다. 통합 테스트는 이 환경에 RTMP 영상을 실제로 송출해 시작·정지 흐름을 처음부터 끝까지 확인하며, 백엔드나 미디어 서버를 바꾸는 PR마다 CI에서 실행됩니다. 송출 영상은 FFmpeg가 만들기 때문에 영상 파일이 필요 없습니다.
+
+```bash
+pip install -r tests/integration/requirements-test.txt
+docker compose -f compose.test.yml up --build --wait
+RUN_INTEGRATION_TESTS=1 python -m pytest tests/integration -v -s
+```
+
+Windows에서 로컬 MP4로 실행하려면 다음 스크립트를 사용합니다.
 
 ```powershell
 .\scripts\run-stream-integration.ps1 -VideoPath "C:\videos\sample.mp4"
@@ -322,7 +330,7 @@ macOS와 Linux에서는 `venv/Scripts/python` 대신 `venv/bin/python`을 사용
 테스트 스택 종료 시 임시 MySQL 데이터도 함께 제거합니다.
 
 ```bash
-docker compose -f compose.test.yml down -v
+docker compose -f compose.test.yml --profile streaming down -v
 ```
 
 ### AI 파이프라인

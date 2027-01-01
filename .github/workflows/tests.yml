@@ -9,6 +9,7 @@ on:
       - "tests/**"
       - "compose.test.yml"
       - "test-infra/**"
+      - "deploy/media/mediamtx.Dockerfile"
   workflow_dispatch:
 
 permissions:
@@ -103,10 +104,25 @@ jobs:
             echo "No media test files yet; test infrastructure is ready."
           fi
 
-  compose:
-    name: Validate local integration stack
+  integration:
+    name: Stream integration test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Validate Compose configuration
-        run: docker compose -f compose.test.yml config --quiet
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tests/integration/requirements-test.txt
+      - name: Install test dependencies
+        run: pip install -r tests/integration/requirements-test.txt
+      - name: Start the stack
+        run: docker compose -f compose.test.yml up --build --wait --wait-timeout 180
+      - name: Run integration tests
+        env:
+          RUN_INTEGRATION_TESTS: "1"
+        run: python -m pytest tests/integration -v -s
+      - name: Show container logs
+        if: failure()
+        run: docker compose -f compose.test.yml --profile streaming logs --no-color --tail 200
