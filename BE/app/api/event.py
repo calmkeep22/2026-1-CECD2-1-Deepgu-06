@@ -45,11 +45,14 @@ def create_event_stream_ticket(
     )
 
 
+# The checks below block, so this is a plain def that runs in a worker thread.
 @router.get("/stream")
-async def event_stream(
+def event_stream(
     ticket: str = Query(...),
     last_event_id: str | None = Query(default=None),
-    db: Session = Depends(get_db),
+    # Give the connection back before streaming. By default it is kept until the
+    # response ends, which for an open stream can take minutes.
+    db: Session = Depends(get_db, scope="function"),
 ):
     claims = consume_sse_ticket(ticket)
     user = db.get(User, claims.user_id)

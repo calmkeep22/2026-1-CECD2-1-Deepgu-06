@@ -2,6 +2,7 @@ import time
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
@@ -112,7 +113,8 @@ async def create_event(
         if video
         else None
     )
-    event = EventService.create(db, payload, video_bytes)
+    # Uploads to S3 and waits for the database, so keep it off the event loop.
+    event = await run_in_threadpool(EventService.create, db, payload, video_bytes)
     print(f"[METRIC] event_received camera={camera_id} confidence={confidence:.3f} ts={t_recv:.3f}")
     return success_response(EventItem.model_validate(event).model_dump())
 
@@ -176,7 +178,9 @@ async def create_event_payloads(
 
     created = []
     for command, video_bytes, thumbnail_bytes_list in prepared_events:
-        create_result = EventService.create_from_event_payload(
+        # Uploads to S3 and waits for the database, so keep it off the event loop.
+        create_result = await run_in_threadpool(
+            EventService.create_from_event_payload,
             db,
             command.payload,
             ai_event_id=command.ai_event_id,

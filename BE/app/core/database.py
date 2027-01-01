@@ -4,16 +4,30 @@ from sqlalchemy.orm import sessionmaker
 from app.core.config import settings
 
 
-engine = create_engine(
-    settings.database_url,
-    pool_pre_ping=True,
-    future=True,
-)
+def _create_engine():
+    return create_engine(
+        settings.database_url,
+        pool_pre_ping=True,
+        future=True,
+    )
+
+
+engine = _create_engine()
+
+# The background loops query on the event loop. If they waited there for a
+# connection that a request holds, that request could not finish and return it.
+background_engine = _create_engine()
 
 SessionLocal = sessionmaker(
     autocommit=False,
     autoflush=False,
     bind=engine,
+)
+
+BackgroundSessionLocal = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    bind=background_engine,
 )
 
 def get_db():

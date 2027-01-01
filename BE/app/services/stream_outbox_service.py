@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.clients.media_server_client import MediaServerClient
 from app.core.config import settings
-from app.core.database import SessionLocal
+from app.core.database import BackgroundSessionLocal
 from app.core.enums import (
     CameraStatus,
     StreamCommandStatus,
@@ -103,7 +103,7 @@ def _claim_due_commands(db: Session) -> list[int]:
 
 
 def _mark_failed(command_id: int, error: Exception) -> None:
-    db = SessionLocal()
+    db = BackgroundSessionLocal()
     try:
         command = db.get(StreamCommandOutbox, command_id)
         if command is None or command.status in TERMINAL_STATUSES:
@@ -144,7 +144,7 @@ async def _deliver_command(
     command_id: int,
     media_client: MediaServerClient,
 ) -> None:
-    db = SessionLocal()
+    db = BackgroundSessionLocal()
     try:
         command = db.get(StreamCommandOutbox, command_id)
         if (
@@ -203,7 +203,7 @@ async def _deliver_command(
             )
         )
 
-    db = SessionLocal()
+    db = BackgroundSessionLocal()
     try:
         command = db.get(StreamCommandOutbox, command_id)
         if (
@@ -247,7 +247,7 @@ async def _deliver_command(
 
 
 async def dispatch_outbox_once() -> tuple[int, int]:
-    db = SessionLocal()
+    db = BackgroundSessionLocal()
     try:
         command_ids = _claim_due_commands(db)
     finally:

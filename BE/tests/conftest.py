@@ -1,6 +1,8 @@
 import os
 import asyncio
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -24,6 +26,7 @@ os.environ.setdefault("MEDIA_TOKEN_SECRET", "test-media-token-secret")
 
 from app.core.auth import get_current_user, require_admin  # noqa: E402
 from app.core.database import get_db  # noqa: E402
+from app.core.exceptions import AppException  # noqa: E402
 from app.main import app  # noqa: E402
 
 
@@ -67,3 +70,27 @@ def client(db, admin_user):
         yield test_client
 
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def slow_call(client):
+    """Stand in for a slow call and tell whether other requests are served meanwhile."""
+    started = Event()
+    other_request_done = Event()
+    served_meanwhile = []
+
+    def call(*_args, **_kwargs):
+        started.set()
+        served_meanwhile.append(other_request_done.wait(timeout=2))
+        raise AppException(503, "SLOW_CALL_ENDED", "slow call ended")
+
+    def lets_others_through(send_request) -> bool:
+        with ThreadPoolExecutor(max_workers=1) as other_client:
+            slow_request = other_client.submit(send_request)
+            assert started.wait(timeout=5)
+            assert client.get("/health").status_code == 200
+            other_request_done.set()
+            assert slow_request.result(timeout=5).status_code == 503
+        return served_meanwhile == [True]
+
+    return SimpleNamespace(call=call, lets_others_through=lets_others_through)
