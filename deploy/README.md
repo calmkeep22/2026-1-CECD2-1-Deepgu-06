@@ -151,6 +151,14 @@ automatically, so registering a camera does not require editing the server
 environment. `AI_MAX_CONCURRENT_CAMERAS` limits CPU usage when several cameras
 are streaming at once.
 
+The worker saves every new event and its media under `/var/lib/deepgu-ai/outbox`
+before sending it, and deletes it only after the backend has stored it. While the
+backend is unreachable it retries after 2 seconds, doubling up to 60 seconds, and a
+restarted or redeployed worker continues with the events it finds there. An event
+keeps its ID across attempts, so the backend stores it once even if its answer got
+lost. Events that the backend refuses, for example because the camera was deleted,
+move to `outbox/rejected`. The newest 500 unsent and 50 refused events are kept.
+
 Only when `BEDROCK_ENABLED=true`, the backend EC2 instance role needs
 `bedrock:InvokeModel` for:
 

@@ -9,7 +9,7 @@ It uses the slowfast pipeline to:
 3. save a short analysis snippet
 4. run slowfast inference on the snippet
 5. generate `event_payload.json`
-6. optionally POST the payload to the backend
+6. keep new events on disk and POST them until the backend has stored them
 
 Usage:
     python worker_event_payload.py \
@@ -43,6 +43,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -52,6 +53,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import cv2
 import requests
 
+from event_outbox import EventOutbox, PermanentDeliveryError
 from internal_auth import sign_prepared_request
 
 
@@ -92,6 +94,8 @@ DEBUG_SAVE_SNIPPET_DIR = os.getenv("DEBUG_SAVE_SNIPPET_DIR", "")
 KEEP_RUN_ARTIFACTS = os.getenv("AI_KEEP_RUN_ARTIFACTS", "0").lower() in {"1", "true", "yes"}
 MAX_CONCURRENT_CAMERAS = max(1, int(os.getenv("AI_MAX_CONCURRENT_CAMERAS", "1")))
 CAMERA_DISCOVERY_INTERVAL_SEC = max(1.0, float(os.getenv("AI_CAMERA_DISCOVERY_INTERVAL_SECONDS", "5")))
+# The backend refused the payload itself. A 404 is handled apart from these.
+PERMANENT_STATUS_CODES = {400, 413, 415, 422}
 
 
 def _redact_url(value: str) -> str:
@@ -221,10 +225,18 @@ def _event_signature(event: Dict) -> Tuple[str, int]:
     return (label, bucket)
 
 
+def _new_event_id(camera_id: str, label: str, started_at: datetime) -> str:
+    """Name an event so that IDs sort by incident time and work as file names."""
+    stamp = started_at.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    # The backend accepts up to 120 characters.
+    return quote(f"{stamp}-{uuid.uuid4().hex[:8]}_{camera_id}_{label}", safe="")[:120]
+
+
 def _absolutize_events(payload: Dict, clip_started_at: datetime, output_dir: str) -> Dict:
     payload = dict(payload)
     payload["clip_started_at"] = clip_started_at.isoformat()
     payload["output_dir"] = output_dir
+    camera_id = str(payload.get("stream_id") or payload.get("cctv_id") or "")
 
     events = []
     for event in payload.get("events", []):
@@ -235,6 +247,7 @@ def _absolutize_events(payload: Dict, clip_started_at: datetime, output_dir: str
         ended_at = clip_started_at + timedelta(seconds=end_time_sec)
         event["started_at"] = started_at.isoformat()
         event["ended_at"] = ended_at.isoformat()
+        event["event_id"] = _new_event_id(camera_id, str(event.get("label", "fight")), started_at)
 
         if PUBLIC_MEDIA_BASE_URL:
             if event.get("clip_video_url"):
@@ -250,26 +263,29 @@ def _absolutize_events(payload: Dict, clip_started_at: datetime, output_dir: str
     return payload
 
 
-def _filter_new_events(payload: Dict, sent_cache: Dict[Tuple[str, int, int], datetime]) -> Dict:
+def _filter_new_events(payload: Dict, sent_cache: Dict[Tuple[str, int], datetime]) -> Dict:
     cutoff = _now_utc() - timedelta(seconds=EVENT_COOLDOWN_SEC)
     expired = [key for key, ts in sent_cache.items() if ts < cutoff]
     for key in expired:
         sent_cache.pop(key, None)
 
-    accepted = []
+    accepted: Dict[Tuple[str, int], Dict] = {}
     for event in payload.get("events", []):
         confidence = float(event.get("confidence", 0.0))
         if confidence < CONFIDENCE_THRESHOLD:
             continue
         signature = _event_signature(event)
-        if signature in sent_cache:
-            continue
-        sent_cache[signature] = _now_utc()
-        accepted.append(event)
+        if signature not in sent_cache:
+            accepted.setdefault(signature, event)
 
     payload = dict(payload)
-    payload["events"] = accepted
+    payload["events"] = list(accepted.values())
     return payload
+
+
+def _remember_event(event: Dict, sent_cache: Dict[Tuple[str, int], datetime]) -> None:
+    """Start the cooldown of an incident. Call this only once the event is safe."""
+    sent_cache[_event_signature(event)] = _now_utc()
 
 
 def _post_payload(payload: Dict):
@@ -335,6 +351,28 @@ def _post_payload(payload: Dict):
                 handle.close()
             except Exception:
                 pass
+
+
+def _deliver_payload(payload: Dict):
+    """Send a stored event and tell the outbox whether another attempt can help."""
+    try:
+        return _post_payload(payload)
+    except requests.HTTPError as exc:
+        status, body = exc.response.status_code, exc.response.text[:300]
+        # Any other 404 means a wrong address, which a later attempt can survive.
+        camera_deleted = status == 404 and "CAMERA_NOT_FOUND" in body
+        if camera_deleted or status in PERMANENT_STATUS_CODES:
+            raise PermanentDeliveryError(f"{status} {body}") from exc
+        raise
+
+
+def _start_outbox() -> EventOutbox:
+    """Open the outbox next to the run directory, on the same persistent volume."""
+    config = _load_runtime_config(cctv_id=None, stream_id=None)
+    output_root = Path(config["project"]["output_root"])
+    outbox = EventOutbox(output_root.parent / "outbox", _deliver_payload)
+    outbox.start()
+    return outbox
 
 
 def _save_temp_clip(frames: List, fps: float) -> str:
@@ -471,6 +509,8 @@ def run_stream(
     cctv_id: Optional[int],
     stream_id: Optional[str],
     stop_event: Optional[threading.Event] = None,
+    *,
+    outbox: EventOutbox,
 ):
     stop_event = stop_event or threading.Event()
     config = _load_runtime_config(cctv_id=cctv_id, stream_id=stream_id or camera_id)
@@ -565,10 +605,13 @@ def run_stream(
                     f"[worker_event_payload] events={len(payload['events'])} "
                     f"run={run_name}"
                 )
-                response = _post_payload(payload)
-                print(f"[worker_event_payload] backend response={response}")
+                for event in payload["events"]:
+                    # If saving fails, the incident is not remembered, so the next
+                    # window detects it again and gets another chance.
+                    outbox.save(payload, event)
+                    _remember_event(event, sent_cache)
             except Exception as exc:
-                print(f"[worker_event_payload] inference/post error: {exc}")
+                print(f"[worker_event_payload] inference/save error: {exc}")
             finally:
                 try:
                     os.remove(temp_video)
@@ -581,7 +624,7 @@ def run_stream(
         stop_event.wait(RECONNECT_SEC)
 
 
-def run_supervisor():
+def run_supervisor(outbox: EventOutbox):
     workers: Dict[str, Tuple[threading.Thread, threading.Event]] = {}
     print(
         "[worker_event_payload] camera discovery enabled "
@@ -624,6 +667,7 @@ def run_supervisor():
                     "cctv_id": None,
                     "stream_id": camera_id,
                     "stop_event": stop_event,
+                    "outbox": outbox,
                 },
                 name=f"camera-{camera_id}",
                 daemon=True,
@@ -642,6 +686,7 @@ if __name__ == "__main__":
     parser.add_argument("--cctv-id", type=int, default=None)
     parser.add_argument("--stream-id", default=None)
     args = parser.parse_args()
+    event_outbox = _start_outbox()
 
     if args.camera_id:
         run_stream(
@@ -649,6 +694,7 @@ if __name__ == "__main__":
             camera_id=args.camera_id,
             cctv_id=args.cctv_id,
             stream_id=args.stream_id,
+            outbox=event_outbox,
         )
     else:
-        run_supervisor()
+        run_supervisor(event_outbox)

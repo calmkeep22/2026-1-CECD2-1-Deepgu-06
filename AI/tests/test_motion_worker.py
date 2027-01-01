@@ -223,7 +223,9 @@ class MotionWorkerTests(unittest.TestCase):
                 mock.patch.object(worker_event_payload, "_absolutize_events", return_value={"events": []}),
                 mock.patch.object(worker_event_payload, "_filter_new_events", return_value={"events": []}),
             ):
-                worker_event_payload.run_stream(None, "camera-01", None, None, stop_event)
+                worker_event_payload.run_stream(
+                    None, "camera-01", None, None, stop_event, outbox=mock.Mock()
+                )
 
             self.assertFalse(output_dir.exists())
 
