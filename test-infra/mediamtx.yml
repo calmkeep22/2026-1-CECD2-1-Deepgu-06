@@ -30,3 +30,12 @@ webrtcAdditionalHosts:
 
 paths:
   all_others:
+    # Same hooks as deploy/media/mediamtx.yml, pointed at the test media API.
+    runOnOnline: >-
+      curl --fail --silent --show-error --retry 3 --retry-connrefused
+      -X POST -H "X-Internal-Secret: $CALLBACK_SECRET"
+      "http://media-test:9000/internal/mediamtx/events/online?path=$MTX_PATH"
+    runOnOffline: >-
+      curl --fail --silent --show-error --retry 3 --retry-connrefused
+      -X POST -H "X-Internal-Secret: $CALLBACK_SECRET"
+      "http://media-test:9000/internal/mediamtx/events/offline?path=$MTX_PATH"
